@@ -226,17 +226,38 @@ func severityFromProperties(props map[string]any) string {
 	}
 	if v, ok := props["severity"]; ok {
 		if s, ok := v.(string); ok {
-			switch strings.ToLower(s) {
-			case "critical":
-				return "critical"
-			case "error", "high":
-				return "high"
-			case "warning", "medium":
-				return "medium"
-			case "note", "low":
-				return "low"
+			if sev := severityFromWord(s); sev != "" {
+				return sev
 			}
 		}
+	}
+	// gosec в SARIF ставит level=error даже для MEDIUM и пишет настоящую
+	// важность в tags: ["security", "MEDIUM"]. Без этого всё становилось high
+	// и блокировало пайп сверх политики.
+	if tags, ok := props["tags"].([]any); ok {
+		for _, tag := range tags {
+			if s, ok := tag.(string); ok {
+				if sev := severityFromWord(s); sev != "" {
+					return sev
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// severityFromWord переводит слово важности в уровень SGATE. Учитываются
+// только явные градации: «security» и прочие теги игнорируются.
+func severityFromWord(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "critical":
+		return "critical"
+	case "high", "error":
+		return "high"
+	case "medium", "warning":
+		return "medium"
+	case "low", "note":
+		return "low"
 	}
 	return ""
 }
