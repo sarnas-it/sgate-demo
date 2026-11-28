@@ -51,6 +51,56 @@ func sortFindings(fs []sarif.Finding) {
 	})
 }
 
+// listFindings печатает находки с номерами для `mark -n` и текущей
+// категорией разметки: с -unmarked остаются только неразобранные.
+func listFindings(runDir, marksPath string, unmarked bool) (int, error) {
+	r, err := runs.Load(runDir)
+	if err != nil {
+		return 2, err
+	}
+	sortFindings(r.Findings)
+	store, err := marking.Load(marksPath)
+	if err != nil {
+		return 2, err
+	}
+	store.Apply(r.Findings)
+	var triaged, skipped int
+	for i, f := range r.Findings {
+		if unmarked && f.Marking != "" {
+			continue
+		}
+		if f.Marking == "" {
+			skipped++
+		} else {
+			triaged++
+		}
+		fmt.Printf("%4d  %-8s %-8s %s:%d  %s%s\n",
+			i+1, f.GOSTType, markingLabel(f.Marking), f.File, f.Line, f.Analyzer+": "+f.RuleID, pointer(f))
+	}
+	fmt.Fprintf(os.Stderr, "всего %d, разобрано %d, без разметки %d\n", len(r.Findings), triaged, skipped)
+	return 0, nil
+}
+
+func markingLabel(category string) string {
+	switch category {
+	case string(marking.True):
+		return "true"
+	case string(marking.False):
+		return "false"
+	case string(marking.Accepted):
+		return "accepted"
+	default:
+		return "—"
+	}
+}
+
+func pointer(f sarif.Finding) string {
+	if f.Fingerprint == "" {
+		return ""
+	}
+	return " [" + f.Fingerprint[:min(12, len(f.Fingerprint))] + "]"
+}
+
 func cmdMark(args []string) (int, error) {
 	fs := flag.NewFlagSet("mark", flag.ContinueOnError)
 	runDir := fs.String("run", "", "каталог запуска (.sgate/runs/<id>)")
@@ -61,11 +111,16 @@ func cmdMark(args []string) (int, error) {
 	owner := fs.String("owner", "", "владелец решения (обязателен для accepted)")
 	expires := fs.String("expires", "", "срок пересмотра для accepted (YYYY-MM-DD)")
 	marksPath := fs.String("markings", ".sgate/markings.json", "файл разметки")
+	list := fs.Bool("list", false, "показать находки запуска с нумерацией и разметкой")
+	unmarked := fs.Bool("unmarked", false, "с -list: только неразобранные")
 	if err := fs.Parse(args); err != nil {
 		return 2, err
 	}
 	if *runDir == "" {
 		return 2, fmt.Errorf("укажите -run")
+	}
+	if *list {
+		return listFindings(*runDir, *marksPath, *unmarked)
 	}
 	cat := marking.Category(*category)
 	if !cat.Valid() {
@@ -202,6 +257,7 @@ func cmdQuality(args []string) (int, error) {
 	maxFP := fs.Float64("max-fp", 50, "порог доли ложноположительных, % (8.4)")
 	maxFN := fs.Float64("max-fn", 50, "порог доли пропусков, % (8.4)")
 	title := fs.String("title", "Оценка качества статического анализа", "заголовок отчёта")
+	marksPath := fs.String("markings", ".sgate/markings.json", "файл разметки (триаж)")
 	if err := fs.Parse(args); err != nil {
 		return 2, err
 	}
@@ -216,13 +272,14 @@ func cmdQuality(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	store, err := marking.Load(".sgate/markings.json")
+	store, err := marking.Load(*marksPath)
 	if err != nil {
 		return 2, err
 	}
 	store.Apply(r.Findings)
 	res := quality.Measure(m, r.Findings)
 	res.Passed = res.FPRate <= *maxFP && res.FNRate <= *maxFN
+	res.PassedAfterTriage = res.Untriaged == 0 && res.FPRateAfterTriage <= *maxFP && res.FNRate <= *maxFN
 
 	var text string
 	switch *format {
@@ -239,6 +296,11 @@ func cmdQuality(args []string) (int, error) {
 			"доля ложноположительных (10.4): %.1f %% (порог %.0f)\n"+
 			"доля пропусков (10.5): %.1f %% (порог %.0f)\n",
 			res.TB, res.TP, res.FN, res.TW, res.FP, res.FPRate, *maxFP, res.FNRate, *maxFN)
+		text += fmt.Sprintf("триаж: разобрано %d из %d (%.1f %%): истинных %d, ложных %d, принято %d; не разобрано %d\n"+
+			"ложных после триажа: %d (%.1f %% от TW)\n",
+			res.MatchedFindings+res.Triaged, res.TW, res.TriageCoverage,
+			res.TriagedTrue, res.TriagedFalse, res.TriagedAccepted, res.Untriaged,
+			res.FPAfterTriage, res.FPRateAfterTriage)
 		for _, d := range res.Missed {
 			text += fmt.Sprintf("  MISS %s:%d %s %s\n", d.File, d.Line, d.Type, d.Note)
 		}
