@@ -122,3 +122,74 @@ func TestCorpusManifestMatchesMarkers(t *testing.T) {
 		}
 	}
 }
+
+// TestTriageSeparatesConfirmedFromUnknown — 8.4 формально считает
+// неразмеченное предупреждение ложным, но после триажа FP — только
+// подтверждённые ложные, а непокрытое видно отдельно.
+func TestTriageSeparatesConfirmedFromUnknown(t *testing.T) {
+	m := Manifest{Tolerance: 2, Defects: []Defect{{File: "a.go", Line: 10, Type: "6.3а"}}}
+	findings := []sarif.Finding{
+		{Analyzer: "ssa", RuleID: "sql", File: "a.go", Line: 10, GOSTType: "6.3а"}, // TP
+		{Analyzer: "gosec", RuleID: "G304", File: "b.go", Line: 5, GOSTType: "6.3а", Marking: "false"},
+		{Analyzer: "gosec", RuleID: "G204", File: "c.go", Line: 7, GOSTType: "6.3а", Marking: "true"},
+		{Analyzer: "gosec", RuleID: "G304", File: "d.go", Line: 9, GOSTType: "6.3а"}, // не разобран
+	}
+	res := Measure(m, findings)
+	if res.TW != 4 {
+		t.Fatalf("TW=%d, want 4", res.TW)
+	}
+	if res.MatchedFindings != 1 || res.TriagedFalse != 1 || res.TriagedTrue != 1 || res.Untriaged != 1 {
+		t.Fatalf("триаж: matched=%d false=%d true=%d untriaged=%d",
+			res.MatchedFindings, res.TriagedFalse, res.TriagedTrue, res.Untriaged)
+	}
+	// Формально ложных два: подтверждённое ложное и неразобранное.
+	if res.FP != 2 {
+		t.Fatalf("FP=%d, want 2", res.FP)
+	}
+	if res.FPAfterTriage != 1 {
+		t.Fatalf("FP после триажа=%d, want 1", res.FPAfterTriage)
+	}
+	if !near(res.TriageCoverage, 75) {
+		t.Fatalf("покрытие триажем=%v, want 75", res.TriageCoverage)
+	}
+	if res.PassedAfterTriage {
+		t.Fatal("неполный триаж не должен проходить порог 8.4")
+	}
+}
+
+// TestTriageCompletePasses — полностью разобранный набор с долей
+// подтверждённых ложных не выше порога проходит 8.4 после триажа.
+func TestTriageCompletePasses(t *testing.T) {
+	m := Manifest{Tolerance: 2, Defects: []Defect{{File: "a.go", Line: 10, Type: "6.3а"}}}
+	findings := []sarif.Finding{
+		{Analyzer: "ssa", RuleID: "sql", File: "a.go", Line: 10, GOSTType: "6.3а"},
+		{Analyzer: "gosec", RuleID: "G304", File: "b.go", Line: 5, GOSTType: "6.3а", Marking: "false"},
+		{Analyzer: "gosec", RuleID: "G204", File: "c.go", Line: 7, GOSTType: "6.3а", Marking: "accepted"},
+	}
+	res := Measure(m, findings)
+	if res.Untriaged != 0 {
+		t.Fatalf("неразобранных %d, want 0", res.Untriaged)
+	}
+	if !near(res.FPRateAfterTriage, 100.0/3) {
+		t.Fatalf("FP после триажа=%v, want 33.3", res.FPRateAfterTriage)
+	}
+	if !res.PassedAfterTriage {
+		t.Fatal("33 % ложных при полном триаже должен проходить порог")
+	}
+}
+
+// TestTriageMarkedTrueIsNotFalsePositive — подтверждённое истинное
+// предупреждение не становится ложным только потому, что его нет в манифесте.
+func TestTriageMarkedTrueIsNotFalsePositive(t *testing.T) {
+	m := Manifest{Tolerance: 2}
+	findings := []sarif.Finding{
+		{Analyzer: "ssa", RuleID: "sql", File: "a.go", Line: 10, GOSTType: "6.3а", Marking: "true"},
+	}
+	res := Measure(m, findings)
+	if res.FP != 0 || res.FPAfterTriage != 0 {
+		t.Fatalf("FP=%d, FP после триажа=%d, want 0/0", res.FP, res.FPAfterTriage)
+	}
+	if res.TriagedTrue != 1 {
+		t.Fatalf("TriagedTrue=%d, want 1", res.TriagedTrue)
+	}
+}

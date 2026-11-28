@@ -66,18 +66,33 @@ type TypeMetrics struct {
 
 // Metrics — результат измерения по 8.4.
 type Metrics struct {
-	TB       int                    `json:"tb"`
-	TP       int                    `json:"tp"`
-	FN       int                    `json:"fn"`
-	FP       int                    `json:"fp"`
-	TW       int                    `json:"tw"`
-	FNRate   float64                `json:"fn_rate"`
-	FPRate   float64                `json:"fp_rate"`
-	Skipped  int                    `json:"skipped_non_critical"`
-	Passed   bool                   `json:"passed"`
-	ByType   map[string]TypeMetrics `json:"by_type"`
-	Missed   []Defect               `json:"missed"`
-	FalsePos []sarif.Finding        `json:"false_positives"`
+	TB      int     `json:"tb"`
+	TP      int     `json:"tp"`
+	FN      int     `json:"fn"`
+	FP      int     `json:"fp"`
+	TW      int     `json:"tw"`
+	FNRate  float64 `json:"fn_rate"`
+	FPRate  float64 `json:"fp_rate"`
+	Skipped int     `json:"skipped_non_critical"`
+	Passed  bool    `json:"passed"`
+
+	// Триаж (5.5): разметка отделяет подтверждённые решения от неизвестных.
+	// Формальная оценка 8.4 считает неразмеченное предупреждение ложным;
+	// после триажа FP — только подтверждённые ложные, а непокрытое видно
+	// отдельно, чтобы нельзя было «пройти порог», разметив половину.
+	MatchedFindings   int                    `json:"matched_findings"`
+	Triaged           int                    `json:"triaged"`
+	TriagedTrue       int                    `json:"triaged_true"`
+	TriagedFalse      int                    `json:"triaged_false"`
+	TriagedAccepted   int                    `json:"triaged_accepted"`
+	Untriaged         int                    `json:"untriaged"`
+	FPAfterTriage     int                    `json:"fp_after_triage"`
+	FPRateAfterTriage float64                `json:"fp_rate_after_triage"`
+	TriageCoverage    float64                `json:"triage_coverage"`
+	PassedAfterTriage bool                   `json:"passed_after_triage"`
+	ByType            map[string]TypeMetrics `json:"by_type"`
+	Missed            []Defect               `json:"missed"`
+	FalsePos          []sarif.Finding        `json:"false_positives"`
 }
 
 // Measure сопоставляет находки с описанием ошибок. Находка засчитывается как
@@ -128,13 +143,31 @@ func Measure(m Manifest, findings []sarif.Finding) Metrics {
 		}
 		if hit >= 0 && !clean[f.File] {
 			matched[hit] = true
+			res.MatchedFindings++
 			continue
+		}
+		// Разметка 5.5: подтверждённо ложное, истинное или принятое.
+		switch f.Marking {
+		case "true":
+			res.TriagedTrue++
+			continue
+		case "accepted":
+			res.TriagedAccepted++
+			continue
+		case "false":
+			res.TriagedFalse++
+		default:
+			res.Untriaged++
 		}
 		// Предупреждение на «чистом» файле — ложное: тесты 10.2 б
 		// требуют нуля ложных срабатываний на них.
 		fpFlags[i] = true
 		res.FalsePos = append(res.FalsePos, f)
 	}
+	res.Triaged = res.TriagedTrue + res.TriagedFalse + res.TriagedAccepted
+	res.FPAfterTriage = res.TriagedFalse
+	res.TriageCoverage = rate(res.MatchedFindings+res.Triaged, res.TW)
+	res.FPRateAfterTriage = rate(res.FPAfterTriage, res.TW)
 
 	for j, d := range m.Defects {
 		tm := res.ByType[d.Type]
@@ -179,6 +212,9 @@ func Measure(m Manifest, findings []sarif.Finding) Metrics {
 	}
 	// 8.4: не более 50 % ложноположительных и не более 50 % пропусков.
 	res.Passed = res.FPRate <= 50 && res.FNRate <= 50
+	// После триажа порог применяется только к полностью разобранному набору:
+	// иначе «прошли», разметив удобную половину.
+	res.PassedAfterTriage = res.Untriaged == 0 && res.FPRateAfterTriage <= 50 && res.FNRate <= 50
 	return res
 }
 
@@ -208,7 +244,7 @@ func (m Metrics) Markdown(title string) string {
 	fmt.Fprintf(&b, "| Пропущено (FN) | %d |\n", m.FN)
 	fmt.Fprintf(&b, "| Всего предупреждений критических типов (TW) | %d |\n", m.TW)
 	fmt.Fprintf(&b, "| Предупреждений не критических типов (вне 8.4) | %d |\n", m.Skipped)
-	fmt.Fprintf(&b, "| Ложных (FPW) | %d |\n", m.FP)
+	fmt.Fprintf(&b, "| Ложных (FPW, неразмеченное считается ложным) | %d |\n", m.FP)
 	fmt.Fprintf(&b, "| Доля ложноположительных (1) | %.1f %% |\n", m.FPRate)
 	fmt.Fprintf(&b, "| Доля пропусков (2) | %.1f %% |\n", m.FNRate)
 	verdict := "ПРОЙДЕНО"
@@ -216,6 +252,26 @@ func (m Metrics) Markdown(title string) string {
 		verdict = "НЕ ПРОЙДЕНО"
 	}
 	fmt.Fprintf(&b, "| Порог 8.4 | %s |\n\n", verdict)
+
+	b.WriteString("## Триаж (5.5)\n\n")
+	b.WriteString("| Показатель | Значение |\n|---|---|\n")
+	fmt.Fprintf(&b, "| Разобрано (совпало с дефектом или размечено) | %d из %d (%.1f %%) |\n",
+		m.MatchedFindings+m.Triaged, m.TW, m.TriageCoverage)
+	fmt.Fprintf(&b, "| — совпало с дефектом | %d |\n", m.MatchedFindings)
+	fmt.Fprintf(&b, "| — подтверждено истинных | %d |\n", m.TriagedTrue)
+	fmt.Fprintf(&b, "| — подтверждено ложных | %d |\n", m.TriagedFalse)
+	fmt.Fprintf(&b, "| — принято (accepted) | %d |\n", m.TriagedAccepted)
+	fmt.Fprintf(&b, "| Не разобрано | %d |\n", m.Untriaged)
+	fmt.Fprintf(&b, "| FP после триажа (подтверждённые ложные) | %d (%.1f %% от TW) |\n",
+		m.FPAfterTriage, m.FPRateAfterTriage)
+	triageVerdict := "не применим: разобрано не всё"
+	if m.Untriaged == 0 {
+		triageVerdict = "НЕ ПРОЙДЕНО"
+		if m.PassedAfterTriage {
+			triageVerdict = "ПРОЙДЕНО"
+		}
+	}
+	fmt.Fprintf(&b, "| Порог 8.4 после триажа | %s |\n\n", triageVerdict)
 
 	b.WriteString("## По типам ошибок (6.3)\n\n")
 	b.WriteString("| Тип | Ошибок | Найдено | Пропущено | Предупреждений | FP, % | FN, % |\n|---|---|---|---|---|---|---|\n")

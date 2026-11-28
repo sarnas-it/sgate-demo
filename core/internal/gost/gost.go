@@ -175,9 +175,28 @@ var semgrepHints = []struct {
 	{"permission", RuleInfo{Type: SecMisuse, CWE: []string{"CWE-276"}, Summary: "Права доступа"}},
 }
 
+// taintRules — правила собственных модулей taint и ssa. Идентификаторы
+// стабильны (контракт анализаторов), поэтому сопоставление точное: по
+// фрагменту «command-injection» правило sgate-ssa-taint-command не находится
+// и находка выпадала бы из 8.4 как «не классифицировано».
+var taintRules = map[string]RuleInfo{
+	"sgate-taint-sql":         {Type: Taint, CWE: []string{"CWE-89"}, Summary: "SQL-инъекция (межпакетный taint)"},
+	"sgate-taint-command":     {Type: Taint, CWE: []string{"CWE-78"}, Summary: "Инъекция команды (межпакетный taint)"},
+	"sgate-taint-file":        {Type: Taint, CWE: []string{"CWE-22"}, Summary: "Обход пути (межпакетный taint)"},
+	"sgate-taint-ssrf":        {Type: Taint, CWE: []string{"CWE-918"}, Summary: "SSRF (межпакетный taint)"},
+	"sgate-ssa-taint-sql":     {Type: Taint, CWE: []string{"CWE-89"}, Summary: "SQL-инъекция (SSA)"},
+	"sgate-ssa-taint-command": {Type: Taint, CWE: []string{"CWE-78"}, Summary: "Инъекция команды (SSA)"},
+	"sgate-ssa-taint-file":    {Type: Taint, CWE: []string{"CWE-22"}, Summary: "Обход пути (SSA)"},
+	"sgate-ssa-taint-ssrf":    {Type: Taint, CWE: []string{"CWE-918"}, Summary: "SSRF (SSA)"},
+}
+
 // Lookup возвращает сведения о правиле. Для gosec — по таблице, для Semgrep —
 // по фрагменту идентификатора правила.
 func Lookup(analyzer, ruleID string) (RuleInfo, bool) {
+	if info, ok := taintRules[ruleID]; ok {
+		info.RuleID, info.Analyzer = ruleID, analyzer
+		return info, true
+	}
 	if analyzer == "gosec" {
 		if info, ok := gosecRules[ruleID]; ok {
 			info.RuleID, info.Analyzer = ruleID, analyzer

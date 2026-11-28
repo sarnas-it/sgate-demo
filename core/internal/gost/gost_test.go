@@ -86,3 +86,27 @@ func TestCoverageIsDeterministic(t *testing.T) {
 		}
 	}
 }
+
+// TestLookupTaintModules — правила модулей taint и ssa классифицируются
+// точно, а не по фрагменту: иначе command/file выпадали из 8.4.
+func TestLookupTaintModules(t *testing.T) {
+	cases := map[string]string{
+		"sgate-ssa-taint-sql":     "6.3а",
+		"sgate-ssa-taint-command": "6.3а",
+		"sgate-ssa-taint-file":    "6.3а",
+		"sgate-ssa-taint-ssrf":    "6.3а",
+		"sgate-taint-file":        "6.3а",
+	}
+	for rule, want := range cases {
+		info, ok := Lookup("ssa", rule)
+		if !ok {
+			t.Fatalf("%s: правило не найдено", rule)
+		}
+		if string(info.Type) != want {
+			t.Errorf("%s: тип %s, ожидался %s", rule, info.Type, want)
+		}
+		if len(info.CWE) == 0 {
+			t.Errorf("%s: не указан CWE", rule)
+		}
+	}
+}
