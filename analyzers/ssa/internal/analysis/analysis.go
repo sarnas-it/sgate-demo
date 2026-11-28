@@ -63,7 +63,9 @@ type analyzer struct {
 	seen     map[string]bool
 	// taintedParams — какие параметры функций помечены.
 	taintedParams map[*ssa.Function]map[int]bool
-	returnTainted map[*ssa.Function]bool
+	// returnTainted — по индексу результата: функция может вернуть и
+	// пользовательскую строку, и безопасный SQL (makeSearchQuery).
+	returnTainted map[*ssa.Function]map[int]bool
 	// reachable — функции, достижимые из HTTP-обработчиков. Сток вне этого
 	// множества (CLI, фоновые задачи) не отчёт: ввод там не от запроса, а
 	// контекстно-независимый taint иначе даёт ложные срабатывания.
@@ -105,7 +107,7 @@ func Analyze(root string) ([]Finding, []string, error) {
 		siteCal:       map[ssa.CallInstruction][]*ssa.Function{},
 		seen:          map[string]bool{},
 		taintedParams: map[*ssa.Function]map[int]bool{},
-		returnTainted: map[*ssa.Function]bool{},
+		returnTainted: map[*ssa.Function]map[int]bool{},
 		reachable:     map[*ssa.Function]bool{},
 	}
 
@@ -177,8 +179,16 @@ func envWithoutWorkspace() []string {
 // buildCallGraph — RTA от точек входа; CHA остаётся запасным вариантом,
 // когда в наборе нет main-пакетов (библиотека).
 func buildCallGraph(prog *ssa.Program, ssaPkgs []*ssa.Package) *callgraph.Graph {
+	// AllPackages может вернуть nil для пакетов без main; MainPackages
+	// разыменовывает их без проверки.
+	nonNil := make([]*ssa.Package, 0, len(ssaPkgs))
+	for _, p := range ssaPkgs {
+		if p != nil {
+			nonNil = append(nonNil, p)
+		}
+	}
 	var roots []*ssa.Function
-	for _, mp := range ssautil.MainPackages(ssaPkgs) {
+	for _, mp := range ssautil.MainPackages(nonNil) {
 		for _, m := range mp.Members {
 			if f, ok := m.(*ssa.Function); ok {
 				roots = append(roots, f)
@@ -301,7 +311,10 @@ func (a *analyzer) analyze(fn *ssa.Function) {
 							tainted[v] = true
 							changed = true
 						}
-						if a.callReturnsTainted(call) && !tainted[v] {
+						// Однорезультатный вызов: taint возвращаемого
+						// значения по сводке функции.
+						if call.Common().Signature().Results().Len() == 1 &&
+							a.callReturnTainted(call, 0) && !tainted[v] {
 							tainted[v] = true
 							changed = true
 						}
@@ -323,7 +336,20 @@ func (a *analyzer) analyze(fn *ssa.Function) {
 						changed = true
 					}
 				}
-				if a.instructionTainted(instr, tainted) {
+				// Значение, проверенное по белому списку и заменённое на
+				// константу при несовпадении, дальше не заражает:
+				// if !contains(allowed, v) { v = "default" }.
+				validated := false
+				if phi, ok := instr.(*ssa.Phi); ok && a.validatedPhi(phi) {
+					validated = true
+				}
+				// Кортеж многорезультатного вызова не заражаем по аргументам:
+				// результаты могут зависеть не от всех аргументов. Каждый
+				// Extract решается отдельно, по индексу результата.
+				if call, ok := instr.(*ssa.Call); ok && call.Common().Signature().Results().Len() > 1 {
+					validated = true
+				}
+				if !validated && a.instructionTainted(instr, tainted) {
 					if v, ok := instr.(ssa.Value); ok && !tainted[v] {
 						tainted[v] = true
 						changed = true
@@ -333,6 +359,23 @@ func (a *analyzer) analyze(fn *ssa.Function) {
 					// вызов (например, декодер поверх тела запроса).
 					if call, ok := instr.(*ssa.Call); ok && tainted[call] {
 						if a.markSourceArgs(call.Common(), tainted) {
+							changed = true
+						}
+					}
+				}
+				// Результат многорезультатного вызова: taint по индексу из
+				// сводки функции; для внешних функций — консервативно по
+				// аргументам (тела нет, сводки нет).
+				if ex, ok := instr.(*ssa.Extract); ok && !tainted[ex] {
+					call, ok := ex.Tuple.(*ssa.Call)
+					if ok {
+						if a.calleeHasBody(call) {
+							if a.callReturnTainted(call, ex.Index) {
+								tainted[ex] = true
+								changed = true
+							}
+						} else if a.instructionTainted(call, tainted) {
+							tainted[ex] = true
 							changed = true
 						}
 					}
@@ -349,18 +392,36 @@ func (a *analyzer) analyze(fn *ssa.Function) {
 		if !ok {
 			continue
 		}
-		for _, res := range ret.Results {
-			if tainted[res] && !a.returnTainted[fn] {
-				a.returnTainted[fn] = true
+		for i, res := range ret.Results {
+			if !tainted[res] {
+				continue
+			}
+			if a.returnTainted[fn] == nil {
+				a.returnTainted[fn] = map[int]bool{}
+			}
+			if !a.returnTainted[fn][i] {
+				a.returnTainted[fn][i] = true
 				a.changed = true
 			}
 		}
 	}
 }
 
-func (a *analyzer) callReturnsTainted(call ssa.CallInstruction) bool {
+func (a *analyzer) callReturnTainted(call ssa.CallInstruction, idx int) bool {
 	for _, callee := range a.callees(call) {
-		if callee != nil && a.returnTainted[callee] {
+		if callee != nil && a.returnTainted[callee][idx] {
+			return true
+		}
+	}
+	return false
+}
+
+// calleeHasBody — у функции есть тело И мы её анализируем. У stdlib и
+// зависимостей тело в SSA может быть, но сводки возвратов нет: для них
+// taint считается консервативно по аргументам.
+func (a *analyzer) calleeHasBody(call ssa.CallInstruction) bool {
+	for _, callee := range a.callees(call) {
+		if callee != nil && callee.Blocks != nil && a.inProject(callee) {
 			return true
 		}
 	}
@@ -443,6 +504,111 @@ func (a *analyzer) markAddress(addr ssa.Value, tainted map[ssa.Value]bool) bool 
 		}
 	}
 	return changed
+}
+
+// validatedPhi распознаёт «проверено по белому списку»: значение приходит
+// в Phi вместе с константой, а ветка с константой охраняется проверкой
+// contains(v, …) или сравнением v != const. Это шаблон
+//
+//	if !strSliceContains(orderBy, allowed) { orderBy = "created_at" }
+//	if order != SortAsc && order != SortDesc { order = SortDesc }
+//
+// Обратный шаблон (if v == const { v = other }) белым списком не считается:
+// присваивание в этом случае происходит на «разрешённой» ветке.
+func (a *analyzer) validatedPhi(phi *ssa.Phi) bool {
+	ops := phi.Operands(nil)
+	if len(ops) < 2 || len(phi.Block().Preds) != len(ops) {
+		return false
+	}
+	// Кандидат — единственное неконстантное значение: если потоков
+	// несколько разных, проверка одного не защищает другой.
+	var candidate ssa.Value
+	var consts []int
+	for i, op := range ops {
+		if c, ok := (*op).(*ssa.Const); ok && c.Value != nil {
+			consts = append(consts, i)
+			continue
+		}
+		if candidate != nil && candidate != *op {
+			return false
+		}
+		candidate = *op
+	}
+	if candidate == nil || len(consts) == 0 {
+		return false
+	}
+	for _, i := range consts {
+		assigned := phi.Block().Preds[i]
+		if assigned == nil {
+			continue
+		}
+		for _, pred := range assigned.Preds {
+			if isWhitelistGuard(pred, assigned, candidate) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isWhitelistGuard проверяет блок-условие на проверку значения по списку.
+// assigned — блок, в котором значение заменили константой; важно, по какой
+// ветке условия это произошло: замена должна срабатывать при НЕсовпадении.
+func isWhitelistGuard(block, assigned *ssa.BasicBlock, v ssa.Value) bool {
+	if block == nil || len(block.Instrs) == 0 || len(block.Succs) != 2 {
+		return false
+	}
+	ifInstr, ok := block.Instrs[len(block.Instrs)-1].(*ssa.If)
+	if !ok {
+		return false
+	}
+	trueEdge := block.Succs[0] == assigned
+	switch cond := ifInstr.Cond.(type) {
+	case *ssa.BinOp:
+		// v != "const" и замена на ветке «не равно» — белый список.
+		// Сравнение == не считается: там замена на разрешённой ветке.
+		if cond.Op == token.NEQ && (cond.X == v || cond.Y == v) && isStringConst(cond.X, cond.Y, v) {
+			return trueEdge
+		}
+	case *ssa.UnOp:
+		// if !contains(v, allowed) { v = const }
+		if cond.Op != token.NOT {
+			return false
+		}
+		if call, ok := cond.X.(*ssa.Call); ok && containsArg(call, v) {
+			return trueEdge
+		}
+	case *ssa.Call:
+		// if contains(v, allowed) { … } — замена на «разрешённой» ветке
+		// не защищает остальные значения.
+		if containsArg(cond, v) {
+			return !trueEdge
+		}
+	}
+	return false
+}
+
+// containsArg — вызов функции проверки вхождения, где v передан аргументом.
+func containsArg(call *ssa.Call, v ssa.Value) bool {
+	name, _, _ := callInfo(call.Common())
+	if !strings.Contains(strings.ToLower(name), "contains") {
+		return false
+	}
+	for _, arg := range call.Common().Args {
+		if arg == v {
+			return true
+		}
+	}
+	return false
+}
+
+func isStringConst(x, y, v ssa.Value) bool {
+	other := x
+	if x == v {
+		other = y
+	}
+	c, ok := other.(*ssa.Const)
+	return ok && c.Value != nil
 }
 
 func (a *analyzer) instructionTainted(instr ssa.Instruction, tainted map[ssa.Value]bool) bool {
