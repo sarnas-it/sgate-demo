@@ -1,0 +1,105 @@
+version: 1
+
+# Конфигурация для on-prem установки: анализаторы запускаются из
+# $SGATE_HOME (каталог установки), а не через `go run` из исходников.
+# SGATE_HOME экспортирует обёртка bin/sgate-gate.
+#
+# Полный профиль: контейнерные semgrep и gosec плюс собственные модули.
+# Требует предзагруженных образов (см. docs/08-onprem-install.md) и Go для ssa.
+
+analyzers:
+  - id: semgrep
+    languages: [go, php, javascript, typescript, python, java, ruby]
+    runtime: docker
+    image: semgrep/semgrep@sha256:6e1b04340e60e910fbb4ddbf3c857ab0918f064417ad5ac530014ccb3cf8c8f1
+    workdir: /src
+    command:
+      - semgrep
+      - scan
+      - --config
+      - /rules
+      - --sarif
+      - --output
+      - /out/semgrep.sarif
+      - --error
+      - --metrics=off
+    mounts:
+      - source: ../sast-rules
+        target: /rules
+        read_only: true
+    output: /out/semgrep.sarif
+    network: none
+    scanned_regex: 'Ran \d+ rules? on (\d+) files?'
+    scanned_total: true
+    min_scanned_files: 1
+    timeout: 10m
+
+  - id: gosec
+    languages: [go]
+    requires: [go.mod]
+    runtime: docker
+    image: securego/gosec@sha256:2cf71ea78210c496c65e3a987576a9c8317b68e20f2960520b3f6f8f9f539be5
+    workdir: /src
+    command: [-concurrency=1, -fmt=sarif, -out=/out/gosec.sarif, ./...]
+    env:
+      GOCACHE: /tmp/gocache
+      GOMODCACHE: /tmp/gomodcache
+      GOTOOLCHAIN: local
+    output: /out/gosec.sarif
+    network: none
+    fail_on:
+      - "Golang errors in file"
+    scanned_regex: 'Checking file: (\S+)'
+    min_scanned_files: 1
+    timeout: 10m
+
+  - id: ast
+    languages: [go]
+    requires: [go.mod]
+    runtime: command
+    command:
+      - sh
+      - -c
+      - 'exec "$SGATE_HOME/bin/sgate-ast"'
+    output: .sgate-ast.sarif
+    timeout: 5m
+    scanned_regex: 'ast-scanned: (\S+)'
+    min_scanned_files: 1
+
+  - id: astpy
+    languages: [python]
+    runtime: command
+    command:
+      - sh
+      - -c
+      - 'exec python3 "$SGATE_HOME/analyzers/astpy/main.py"'
+    output: .sgate-astpy.sarif
+    timeout: 5m
+    scanned_regex: 'py-ast-scanned: (\S+)'
+    min_scanned_files: 1
+
+  - id: taint
+    languages: [go]
+    requires: [go.mod]
+    runtime: command
+    command:
+      - sh
+      - -c
+      - 'exec "$SGATE_HOME/bin/sgate-taint"'
+    output: .sgate-taint.sarif
+    timeout: 5m
+    scanned_regex: 'taint-scanned: (\S+)'
+    min_scanned_files: 1
+
+  - id: ssa
+    languages: [go]
+    requires: [go.mod]
+    runtime: command
+    command:
+      - sh
+      - -c
+      - 'exec "$SGATE_HOME/bin/sgate-ssa"'
+    output: .sgate-ssa.sarif
+    timeout: 10m
+    scanned_regex: 'ssa-scanned: (\S+)'
+    min_scanned_files: 1
