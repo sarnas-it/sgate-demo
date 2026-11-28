@@ -129,7 +129,7 @@ import (
 	"net/http"
 )
 
-func handler(w http.ResponseWriter, r *http.Request, db *sql.DB) {
+func handler(w http.ResponseWriter, r *http.Request) {
 	stmt, err := db.Prepare("UPDATE users SET name = ? WHERE id = ?")
 	if err != nil {
 		return
@@ -148,5 +148,103 @@ func main() {}
 		if f.Rule == "sgate-ssa-taint-sql" {
 			t.Fatalf("ложная SQL-находка на подготовленном запросе: %+v", f)
 		}
+	}
+}
+
+// TestWhitelistSanitizesSortParam — значение, проверенное по белому списку и
+// заменённое на константу, не должно давать SQL-находку: это штатная защита
+// sort/order-параметров (listmonk: strSliceContains + подстановка).
+func TestWhitelistSanitizesSortParam(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want int
+	}{
+		{
+			name: "contains-whitelist",
+			body: `	v := r.URL.Query().Get("sort")
+	if !contains(allowed, v) {
+		v = "name"
+	}
+	_, _ = db.Query("SELECT * FROM t ORDER BY " + v)`,
+			want: 0,
+		},
+		{
+			name: "not-equal-whitelist",
+			body: `	v := r.URL.Query().Get("sort")
+	if v != "name" && v != "created_at" {
+		v = "name"
+	}
+	_, _ = db.Query("SELECT * FROM t ORDER BY " + v)`,
+			want: 0,
+		},
+		{
+			name: "equality-is-not-whitelist",
+			body: `	v := r.URL.Query().Get("sort")
+	if v == "name" {
+		v = "created_at"
+	}
+	_, _ = db.Query("SELECT * FROM t ORDER BY " + v)`,
+			want: 1,
+		},
+		{
+			name: "contains-on-valid-branch",
+			body: `	v := r.URL.Query().Get("sort")
+	if contains(allowed, v) {
+		v = "name"
+	}
+	_, _ = db.Query("SELECT * FROM t ORDER BY " + v)`,
+			want: 1,
+		},
+		{
+			name: "no-check",
+			body: `	v := r.URL.Query().Get("sort")
+	_, _ = db.Query("SELECT * FROM t ORDER BY " + v)`,
+			want: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFile(t, dir, "go.mod", "module example.com/whitelist\n\ngo 1.26.0\n")
+			writeFile(t, dir, "main.go", `package main
+
+import (
+	"database/sql"
+	"net/http"
+)
+
+var allowed = []string{"name", "created_at"}
+var db *sql.DB
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+func handler(w http.ResponseWriter, r *http.Request) {
+`+tc.body+`
+}
+
+func main() {}
+`)
+			findings, _, err := Analyze(dir)
+			if err != nil {
+				t.Fatalf("Analyze: %v", err)
+			}
+			var sqlFindings int
+			for _, f := range findings {
+				if f.Rule == "sgate-ssa-taint-sql" {
+					sqlFindings++
+				}
+			}
+			if sqlFindings != tc.want {
+				t.Fatalf("SQL-находок %d, ожидалось %d: %+v", sqlFindings, tc.want, findings)
+			}
+		})
 	}
 }
