@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 )
 
@@ -148,5 +149,43 @@ analyzers:
 	}
 	if _, err := Load(path); err == nil {
 		t.Fatal("ожидалась ошибка: scanned_total без scanned_regex")
+	}
+}
+
+// TestSemgrepCoverageRegexMatchesSingular — semgrep пишет «Ran 9 rules on
+// 1 file» в единственном числе. Регулярка, ждущая только «files», на
+// маленьких репозиториях давала «просканировано 0 файлов» и валила прогон.
+func TestSemgrepCoverageRegexMatchesSingular(t *testing.T) {
+	for _, path := range []string{
+		"../../analyzers.yaml",
+		"../../analyzers.gost.yaml",
+		"../../analyzers.onprem.yaml",
+	} {
+		c, err := Load(path)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		var pattern string
+		for _, a := range c.Analyzers {
+			if a.ID == "semgrep" {
+				pattern = a.ScannedRegex
+			}
+		}
+		if pattern == "" {
+			t.Fatalf("%s: у semgrep нет scanned_regex", path)
+		}
+		re, err := regexp.Compile(pattern)
+		if err != nil {
+			t.Fatalf("%s: scanned_regex: %v", path, err)
+		}
+		for _, line := range []string{
+			"Ran 9 rules on 1 file: 1 finding.",
+			"Ran 9 rules on 2 files: 1 finding.",
+			"Ran 1 rule on 1 file: 0 findings.",
+		} {
+			if m := re.FindStringSubmatch(line); len(m) != 2 {
+				t.Errorf("%s: %q не сопоставилось с %q", path, line, pattern)
+			}
+		}
 	}
 }

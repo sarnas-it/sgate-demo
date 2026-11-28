@@ -18,6 +18,12 @@ ignore:
     - rule: phone_ru
       path: "scripts/**"
       reason: "телефоны в демонстрационных командах"
+    - rule: generic_api_key
+      path: "scripts/onprem/smoke.sh"
+      reason: "вымышленный ключ внутри smoke-проверки: он обязан ловиться Guardrail"
+    - rule: email
+      path: "scripts/onprem/smoke.sh"
+      reason: "служебный адрес git config в smoke-проверке, не ПДн"
 
 scan:
   max_file_size_kb: 512

@@ -65,6 +65,16 @@ sgate report -run .sgate/runs/<id> \
 `-format md`. Кириллица встроена в бинарник (шрифты Go), внешние утилиты не
 нужны.
 
+## On-prem установка
+
+```bash
+scripts/package-onprem.sh          # dist/sgate-onprem-<version>.tar.gz
+./install.sh --prefix /opt/sgate --smoke
+```
+
+Пакет содержит бинарники Deps, Guardrail и SGATE, правила, офлайн-базу OSV и
+smoke-проверку. Подробности — [docs/08-onprem-install.md](docs/08-onprem-install.md).
+
 ## Как устроен офлайн-режим
 
 - **Deps** читает подписанный пакет баз `fixtures/osv-dataset/` (`--dataset`):

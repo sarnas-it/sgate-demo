@@ -38,3 +38,6 @@ core/testdata/corpus-generated/
 # кэш клонов корпуса реальных проектов
 .real-corpus-cache/
 .real-cve-cache/
+
+# артефакты on-prem сборки
+/dist/

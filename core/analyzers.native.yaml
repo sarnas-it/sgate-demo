@@ -1,0 +1,45 @@
+version: 1
+
+# Нативный профиль on-prem: только собственные модули SGATE. Не требует
+# Docker, сети и Go-тулчейна — подходит для раннеров, где контейнеры
+# запрещены. Слабее полного профиля: без Semgrep/gosec и без SSA-прохода.
+# Полный профиль — etc/analyzers.onprem.yaml.
+
+analyzers:
+  - id: ast
+    languages: [go]
+    requires: [go.mod]
+    runtime: command
+    command:
+      - sh
+      - -c
+      - 'exec "$SGATE_HOME/bin/sgate-ast"'
+    output: .sgate-ast.sarif
+    timeout: 5m
+    scanned_regex: 'ast-scanned: (\S+)'
+    min_scanned_files: 1
+
+  - id: astpy
+    languages: [python]
+    runtime: command
+    command:
+      - sh
+      - -c
+      - 'exec python3 "$SGATE_HOME/analyzers/astpy/main.py"'
+    output: .sgate-astpy.sarif
+    timeout: 5m
+    scanned_regex: 'py-ast-scanned: (\S+)'
+    min_scanned_files: 1
+
+  - id: taint
+    languages: [go]
+    requires: [go.mod]
+    runtime: command
+    command:
+      - sh
+      - -c
+      - 'exec "$SGATE_HOME/bin/sgate-taint"'
+    output: .sgate-taint.sarif
+    timeout: 5m
+    scanned_regex: 'taint-scanned: (\S+)'
+    min_scanned_files: 1
