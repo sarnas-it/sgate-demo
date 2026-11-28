@@ -2,6 +2,7 @@ package sarif
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -50,5 +51,33 @@ func TestFingerprintStableAcrossLineShift(t *testing.T) {
 	}
 	if hashFingerprint("gosec", "G304", "b.go", "Potential file inclusion via variable") == a {
 		t.Fatal("отпечаток не учитывает файл")
+	}
+}
+
+// TestGosecSeverityFromTags — gosec пишет level=error для всех правил, а
+// настоящая важность лежит в tags. Без этого MEDIUM правила блокировали как high.
+func TestGosecSeverityFromTags(t *testing.T) {
+	raw := `{"runs":[{"tool":{"driver":{"rules":[
+		{"id":"G501","defaultConfiguration":{"level":"error"},"properties":{"tags":["security","MEDIUM"]}},
+		{"id":"G402","defaultConfiguration":{"level":"error"},"properties":{"tags":["security","LOW"]}},
+		{"id":"G701","defaultConfiguration":{"level":"error"},"properties":{"tags":["security","HIGH"]}}
+	]}},"results":[
+		{"ruleId":"G501","level":"error","message":{"text":"a"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"a.go"},"region":{"startLine":1}}}]},
+		{"ruleId":"G402","level":"error","message":{"text":"b"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"b.go"},"region":{"startLine":2}}}]},
+		{"ruleId":"G701","level":"error","message":{"text":"c"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"c.go"},"region":{"startLine":3}}}]}
+	]}]}`
+	path := filepath.Join(t.TempDir(), "gosec.sarif")
+	if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	findings, err := Parse(path, "gosec")
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	want := []string{"medium", "low", "high"}
+	for i, f := range findings {
+		if f.Severity != want[i] {
+			t.Errorf("%s: severity %q, ожидалась %q", f.RuleID, f.Severity, want[i])
+		}
 	}
 }

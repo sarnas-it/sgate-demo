@@ -31,8 +31,10 @@ func runSubcommand(args []string) (int, error) {
 		return cmdCatalog(args[1:])
 	case "runs":
 		return cmdRuns(args[1:])
+	case "report":
+		return cmdReport(args[1:])
 	default:
-		return 2, fmt.Errorf("неизвестная команда %q (mark, compare, quality, catalog, runs)", args[0])
+		return 2, fmt.Errorf("неизвестная команда %q (mark, compare, quality, catalog, runs, report)", args[0])
 	}
 }
 
