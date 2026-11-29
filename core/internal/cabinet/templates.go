@@ -130,7 +130,7 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <span class="chip sev-info">всего {{.Summary.Total}}</span>
 </div>
 {{if .Run.Meta.Failed}}<div class="failed">Сбойные анализаторы: {{range .Run.Meta.Failed}}{{.}} {{end}} — «находок нет» недостоверно.</div>{{end}}
-{{if .Run.Meta.Analyzers}}<div class="muted">Анализаторы: {{range .Run.Meta.Analyzers}}<code>{{.}}</code> {{end}}</div>{{end}}
+{{if .Run.Meta.Analyzers}}<div class="muted">Проверяли: {{range .Run.Meta.Analyzers}}<span title="{{analyzerAbout .}}">{{analyzerName .}}</span> · {{end}}{{if .Run.Meta.Failed}}<span class="failed">сбой: {{range .Run.Meta.Failed}}{{analyzerName .}} {{end}}</span>{{end}}</div>{{end}}
 </div>
 
 {{if .Findings}}
@@ -157,14 +157,9 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 </tbody></table>
 </div>
 {{else}}
-<div class="card empty">Находок нет. Проверьте, что анализаторы действительно просканировали файлы (раздел «Анализаторы» выше).</div>
+<div class="card empty">Находок нет. Проверьте строку «Проверяли» выше: возможно, часть анализаторов не запускалась.</div>
 {{end}}
 
-{{if .ByAnalyzer}}
-<div class="card"><h2>По анализаторам</h2>
-<table><tbody>{{range .ByAnalyzer}}<tr><td><code>{{.Name}}</code></td><td>{{.N}}</td></tr>{{end}}</tbody></table>
-</div>
-{{end}}
 </main>{{template "foot"}}{{end}}
 
 {{define "projects"}}{{template "head" .}}

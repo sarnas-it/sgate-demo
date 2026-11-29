@@ -52,13 +52,14 @@ func NewServer(store *FileStore, base string) (*Server, error) {
 			}
 			return s[:n] + "…"
 		},
-		"url":          func(path string) string { return base + path },
-		"describe":     Describe,
-		"analyzerName": AnalyzerName,
-		"base":         func(p string) string { return filepath.Base(p) },
-		"codeURL":      codeURL,
-		"why":          func(f sarif.Finding) string { w, _ := Explain(f); return w },
-		"fix":          func(f sarif.Finding) string { _, x := Explain(f); return x },
+		"url":           func(path string) string { return base + path },
+		"describe":      Describe,
+		"analyzerName":  AnalyzerName,
+		"analyzerAbout": AnalyzerAbout,
+		"base":          func(p string) string { return filepath.Base(p) },
+		"codeURL":       codeURL,
+		"why":           func(f sarif.Finding) string { w, _ := Explain(f); return w },
+		"fix":           func(f sarif.Finding) string { _, x := Explain(f); return x },
 		"hasProject": func(list []string, id string) bool {
 			for _, v := range list {
 				if v == id {
@@ -249,14 +250,13 @@ func (s *Server) handleRunPage(w http.ResponseWriter, r *http.Request) {
 		return findings[i].Line < findings[j].Line
 	})
 	s.render(w, "run", map[string]any{
-		"Title":      run.Meta.Repo + " · " + run.Meta.ID,
-		"User":       u,
-		"Run":        run,
-		"Repo":       displayRepo(run.Meta.Repo),
-		"Summary":    summarize(run, nil),
-		"Findings":   findings,
-		"ByAnalyzer": byAnalyzer(run.Findings),
-		"IsAdmin":    u.Role == "admin",
+		"Title":    run.Meta.Repo + " · " + run.Meta.ID,
+		"User":     u,
+		"Run":      run,
+		"Repo":     displayRepo(run.Meta.Repo),
+		"Summary":  summarize(run, nil),
+		"Findings": findings,
+		"IsAdmin":  u.Role == "admin",
 	})
 }
 
@@ -511,32 +511,6 @@ func displayRepo(repo string) string {
 		return filepath.Base(filepath.Clean(repo))
 	}
 	return repo
-}
-
-func byAnalyzer(findings []sarif.Finding) []struct {
-	Name string
-	N    int
-} {
-	counts := map[string]int{}
-	for _, f := range findings {
-		counts[f.Analyzer]++
-	}
-	names := make([]string, 0, len(counts))
-	for n := range counts {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	out := make([]struct {
-		Name string
-		N    int
-	}, 0, len(names))
-	for _, n := range names {
-		out = append(out, struct {
-			Name string
-			N    int
-		}{n, counts[n]})
-	}
-	return out
 }
 
 func normalize(sev string) string {
