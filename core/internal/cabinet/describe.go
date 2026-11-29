@@ -38,6 +38,31 @@ var banditDescriptions = map[string]string{
 	"B702": "Использование Mako-шаблонов без экранирования",
 }
 
+// analyzerNames — человеческие имена анализаторов: код bandit/B404 в
+// основной таблице ничего не говорит читателю.
+var analyzerNames = map[string]string{
+	"bandit":       "Bandit · Python",
+	"gosec":        "gosec · Go",
+	"semgrep":      "Semgrep",
+	"ast":          "SGATE AST · Go",
+	"astpy":        "SGATE AST · Python",
+	"taint":        "SGATE taint · Go",
+	"ssa":          "SGATE SSA · Go",
+	"authz":        "SGATE авторизация",
+	"passive-wstg": "SGATE passive",
+}
+
+// AnalyzerName возвращает читаемое имя анализатора.
+func AnalyzerName(analyzer string) string {
+	if name, ok := analyzerNames[analyzer]; ok {
+		return name
+	}
+	if analyzer == "" {
+		return "—"
+	}
+	return analyzer
+}
+
 // Describe возвращает человеческое пояснение находки: сначала описание из
 // GOST-каталога (gosec, semgrep, taint, ssa), затем словарь Bandit, затем
 // честное «требует проверки».
