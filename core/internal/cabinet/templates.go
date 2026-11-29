@@ -40,6 +40,9 @@ a:hover{text-decoration:underline}
 code{font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;background:#f1f5f9;padding:1px 4px;border-radius:4px}
 .empty{color:var(--muted);padding:24px;text-align:center}
 .failed{color:#b91c1c;font-size:12px}
+.legend{font-size:12.5px;color:var(--muted);margin:-4px 0 10px}
+.explain{margin-top:5px;font-size:12px;color:#475569}
+.explain .lbl{font-weight:600;color:#334155}
 details.orig{margin-top:4px;font-size:12px}
 details.orig summary{cursor:pointer;color:var(--muted)}
 form.stack{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin:10px 0}
@@ -112,6 +115,7 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <main>
 <div class="card">
 <h1>{{.Repo}}</h1>
+<div class="legend">Результаты проверки репозитория. «Уровень» — насколько опасно; «Проблема» — что нашёл анализатор; «Где» — место в коде; «Источник» — чем найдено.</div>
 <div class="muted">
 запуск <code>{{.Run.Meta.ID}}</code>
 {{if .Run.Meta.Commit}} · ревизия <code>{{short .Run.Meta.Commit 12}}</code>{{end}}
@@ -139,6 +143,8 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <tr>
 <td><span class="chip {{sevClass .Severity}}">{{sevLabel .Severity}}</span></td>
 <td>{{describe .}}
+<div class="explain"><span class="lbl">Почему:</span> {{why .}}</div>
+<div class="explain"><span class="lbl">Что делать:</span> {{fix .}}</div>
 {{if or .Message .RuleID}}<details class="orig"><summary>детали</summary>
 {{if .RuleID}}<div class="muted">Правило: {{.Analyzer}}/{{.RuleID}}</div>{{end}}
 {{if .Message}}<div class="muted">{{.Message}}</div>{{end}}
