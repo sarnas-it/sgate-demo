@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"sort"
 	"strings"
 )
@@ -118,7 +119,7 @@ func Write(w io.Writer, findings []Finding, toolName string) error {
 			Message:   logText{Text: f.Message},
 			Locations: []logLocation{{
 				PhysicalLocation: logPhysical{
-					ArtifactLocation: logArtifact{URI: f.File},
+					ArtifactLocation: logArtifact{URI: artifactURI(f.File)},
 					Region:           logRegion{StartLine: f.Line},
 				},
 			}},
@@ -206,6 +207,21 @@ func refTags(r *Refs) []string {
 		tags = append(tags, "asvs/"+a)
 	}
 	return tags
+}
+
+// artifactURI приводит адрес к относительному пути: GitHub code scanning
+// принимает только пути внутри репозитория. У DAST файла нет — берём
+// «dast/<host><path>», чтобы находка была видна и не ломала загрузку.
+func artifactURI(file string) string {
+	u, err := url.Parse(file)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return file
+	}
+	p := strings.TrimPrefix(u.EscapedPath(), "/")
+	if p == "" {
+		p = "root"
+	}
+	return "dast/" + u.Host + "/" + p
 }
 
 func sarifLevel(severity string) string {

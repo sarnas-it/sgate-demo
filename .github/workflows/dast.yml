@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  security-events: write
 
 jobs:
   dast:
@@ -54,6 +55,13 @@ jobs:
             -target http://127.0.0.1:3000 -policy ../dast/policy.yaml \
             -scanners passive,zap-baseline \
             -json-out ../dast/out/cabinet.json
+
+      - name: Upload DAST SARIF to code scanning
+        if: always() && hashFiles('dast/out/report.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: dast/out/report.sarif
+          category: sgate-dast
 
       - name: Upload DAST SARIF artifact
         if: always() && hashFiles('dast/out/report.sarif') != ''
