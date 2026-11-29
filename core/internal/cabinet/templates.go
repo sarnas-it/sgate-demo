@@ -1,7 +1,7 @@
 package cabinet
 
 // templates — серверный HTML без сборки фронтенда: для пилота достаточно
-// списка запусков и карточки, а зависимостей меньше.
+// списка запусков, проектов и пользователей.
 const templates = `
 {{define "head"}}<!doctype html>
 <html lang="ru"><head>
@@ -9,14 +9,18 @@ const templates = `
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}}</title>
 <style>
-:root{--bg:#0f172a;--card:#fff;--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--accent:#0e9f6e}
+:root{--bg:#0f172a;--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--accent:#0e9f6e}
 *{box-sizing:border-box}
 body{margin:0;font:14px/1.45 -apple-system,Segoe UI,Roboto,Arial,sans-serif;background:#f1f5f9;color:var(--ink)}
-header{background:var(--bg);color:#fff;padding:14px 24px;display:flex;align-items:center;gap:16px}
+header{background:var(--bg);color:#fff;padding:12px 24px;display:flex;align-items:center;gap:18px}
 header a{color:#cbd5e1;text-decoration:none}
+header a:hover{color:#fff}
 header .brand{font-weight:700;font-size:18px;color:#fff}
+header .spacer{flex:1}
+header form{margin:0}
+header button{background:transparent;border:1px solid #334155;color:#cbd5e1;border-radius:6px;padding:4px 10px;cursor:pointer}
 main{max-width:1100px;margin:24px auto;padding:0 16px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px;margin-bottom:16px}
+.card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:18px;margin-bottom:16px}
 h1{font-size:20px;margin:0 0 10px}
 h2{font-size:15px;margin:18px 0 8px;color:#334155}
 table{width:100%;border-collapse:collapse;font-size:13px}
@@ -36,12 +40,39 @@ a:hover{text-decoration:underline}
 code{font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;background:#f1f5f9;padding:1px 4px;border-radius:4px}
 .empty{color:var(--muted);padding:24px;text-align:center}
 .failed{color:#b91c1c;font-size:12px}
+form.stack{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin:10px 0}
+label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+input,select{padding:7px 9px;border:1px solid #cbd5e1;border-radius:7px;font:inherit;min-width:180px}
+button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;padding:8px 14px;font:inherit;cursor:pointer}
+.token{background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;padding:10px 12px;margin:10px 0}
+.msg{background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:8px 12px;margin:10px 0;font-size:13px}
+.login{max-width:380px;margin:80px auto}
+.checkboxes{display:flex;gap:12px;flex-wrap:wrap}
+.checkboxes label{flex-direction:row;align-items:center;gap:6px;color:var(--ink);font-size:13px}
 </style>
 </head><body>
-<header><span class="brand">SGATE</span><a href="/">запуски</a><span class="muted">кабинет пилота</span></header>
+{{if .User}}<header>
+<span class="brand">SGATE</span>
+<a href="/">запуски</a>
+{{if .IsAdmin}}<a href="/projects">проекты</a><a href="/admin/users">пользователи</a>{{end}}
+<span class="spacer"></span>
+<span class="muted">{{.User.Email}}</span>
+<form method="post" action="/logout"><button type="submit">выход</button></form>
+</header>{{end}}
 {{end}}
 
 {{define "foot"}}</body></html>{{end}}
+
+{{define "login"}}{{template "head" .}}
+<main><div class="card login">
+<h1>Вход в кабинет</h1>
+{{if .Error}}<div class="failed">Неверный email или пароль.</div>{{end}}
+<form method="post" action="/login" class="stack" style="flex-direction:column">
+<label>Email<input name="email" type="email" required autofocus></label>
+<label>Пароль<input name="password" type="password" required></label>
+<button class="primary" type="submit">Войти</button>
+</form>
+</div></main>{{template "foot"}}{{end}}
 
 {{define "index"}}{{template "head" .}}
 <main>
@@ -49,15 +80,15 @@ code{font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;background:#f1f5f
 <h1>Запуски</h1>
 {{if .Runs}}
 <table>
-<thead><tr><th>Репозиторий</th><th>Когда</th><th>Находок</th><th>Критично</th><th>Высоких</th><th>Средних</th><th>Низких</th><th>Анализаторы</th></tr></thead>
+<thead><tr><th>Проект</th><th>Репозиторий</th><th>Когда</th><th>Находок</th><th>Критично</th><th>Высоких</th><th>Средних</th><th>Низких</th></tr></thead>
 <tbody>
 {{range .Runs}}
 <tr>
+<td>{{if .Project}}{{.Project}}{{else}}<span class="muted">—</span>{{end}}</td>
 <td><a href="/runs/{{.ID}}">{{.Repo}}</a>{{if .Failed}}<div class="failed">сбой: {{range .Failed}}{{.}} {{end}}</div>{{end}}</td>
 <td class="muted">{{date .Started}}<br><code>{{.ID}}</code></td>
 <td><a href="/runs/{{.ID}}">{{.Total}}</a></td>
 <td>{{.Critical}}</td><td>{{.High}}</td><td>{{.Medium}}</td><td>{{.Low}}</td>
-<td class="muted">{{.Analyzers}}</td>
 </tr>
 {{end}}
 </tbody></table>
@@ -71,7 +102,7 @@ code{font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;background:#f1f5f
 {{define "run"}}{{template "head" .}}
 <main>
 <div class="card">
-<h1>{{.Summary.Repo}}</h1>
+<h1>{{.Repo}}</h1>
 <div class="muted">
 запуск <code>{{.Run.Meta.ID}}</code>
 {{if .Run.Meta.Commit}} · ревизия <code>{{short .Run.Meta.Commit 12}}</code>{{end}}
@@ -114,5 +145,61 @@ code{font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;background:#f1f5f
 <table><tbody>{{range .ByAnalyzer}}<tr><td><code>{{.Name}}</code></td><td>{{.N}}</td></tr>{{end}}</tbody></table>
 </div>
 {{end}}
+</main>{{template "foot"}}{{end}}
+
+{{define "projects"}}{{template "head" .}}
+<main>
+<div class="card">
+<h1>Проекты</h1>
+{{if .Message}}<div class="msg">{{.Message}}</div>{{end}}
+{{if .NewToken}}<div class="token">Токен приёма запусков (показывается один раз):<br><code>{{.NewToken}}</code></div>{{end}}
+<form method="post" action="/projects" class="stack">
+<label>Название<input name="name" required placeholder="sgate-demo"></label>
+<label>Репозиторий<input name="repo" required placeholder="sarnas-it/sgate-demo"></label>
+<button class="primary" type="submit">Создать проект</button>
+</form>
+<table>
+<thead><tr><th>Название</th><th>Репозиторий</th><th>Создан</th><th>Токен</th></tr></thead>
+<tbody>
+{{range .Projects}}
+<tr><td>{{.Name}}</td><td><code>{{.Repo}}</code></td><td class="muted">{{date .CreatedAt}}</td>
+<td><form method="post" action="/projects/{{.ID}}/rotate"><button type="submit">выпустить новый</button></form></td></tr>
+{{end}}
+</tbody></table>
+</div>
+</main>{{template "foot"}}{{end}}
+
+{{define "users"}}{{template "head" .}}
+<main>
+<div class="card">
+<h1>Пользователи</h1>
+{{if .Message}}<div class="msg">{{.Message}}</div>{{end}}
+<form method="post" action="/admin/users" class="stack">
+<label>Email<input name="email" type="email" required></label>
+<label>Пароль<input name="password" type="password" required minlength="8"></label>
+<label>Роль<select name="role"><option value="viewer">viewer</option><option value="admin">admin</option></select></label>
+<div class="checkboxes">{{range .Projects}}<label><input type="checkbox" name="projects" value="{{.ID}}">{{.Name}}</label>{{end}}</div>
+<button class="primary" type="submit">Создать</button>
+</form>
+<table>
+<thead><tr><th>Email</th><th>Роль</th><th>Проекты</th><th></th></tr></thead>
+<tbody>
+{{range .Users}}
+<tr><td>{{.Email}}</td><td>{{.Role}}</td><td class="muted">{{len .Projects}}</td>
+<td><a href="/admin/users/{{.ID}}">проекты</a></td></tr>
+{{end}}
+</tbody></table>
+</div>
+</main>{{template "foot"}}{{end}}
+
+{{define "user"}}{{template "head" .}}
+<main>
+<div class="card">
+<h1>Проекты: {{.Target.Email}}</h1>
+<form method="post" action="/admin/users/{{.Target.ID}}/projects">
+<div class="checkboxes">{{range .Projects}}<label><input type="checkbox" name="projects" value="{{.ID}}" {{if hasProject $.Target.Projects .ID}}checked{{end}}>{{.Name}}</label>{{end}}</div>
+<p><button class="primary" type="submit">Сохранить</button> <a href="/admin/users">назад</a></p>
+</form>
+</div>
 </main>{{template "foot"}}{{end}}
 `

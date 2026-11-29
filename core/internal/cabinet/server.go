@@ -1,7 +1,6 @@
 package cabinet
 
 import (
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,21 +16,18 @@ import (
 	"code.sarnas.ru/sgate/internal/sarif"
 )
 
+const sessionCookie = "sgate_session"
+
 // Server — HTTP-слой кабинета.
 type Server struct {
-	store Store
-	token string
+	store *FileStore
 	tmpl  *template.Template
 }
 
-// NewServer собирает сервер. Пустой токен запрещён: анонимный приём
-// запусков — это дыра, а не режим по умолчанию.
-func NewServer(store Store, token string) (*Server, error) {
+// NewServer собирает сервер.
+func NewServer(store *FileStore) (*Server, error) {
 	if store == nil {
 		return nil, fmt.Errorf("cabinet: store не задан")
-	}
-	if strings.TrimSpace(token) == "" {
-		return nil, fmt.Errorf("cabinet: нужен CABINET_INGEST_TOKEN")
 	}
 	t, err := template.New("cabinet").Funcs(template.FuncMap{
 		"date":     func(t time.Time) string { return t.Local().Format("02.01.2006 15:04") },
@@ -43,111 +39,170 @@ func NewServer(store Store, token string) (*Server, error) {
 			}
 			return s[:n] + "…"
 		},
+		"hasProject": func(list []string, id string) bool {
+			for _, v := range list {
+				if v == id {
+					return true
+				}
+			}
+			return false
+		},
 	}).Parse(templates)
 	if err != nil {
 		return nil, fmt.Errorf("cabinet: шаблоны: %w", err)
 	}
-	return &Server{store: store, token: token, tmpl: t}, nil
+	return &Server{store: store, tmpl: t}, nil
 }
 
-// Handler возвращает маршруты кабинета.
+// Handler возвращает маршруты.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
+	mux.HandleFunc("GET /login", s.handleLoginPage)
+	mux.HandleFunc("POST /login", s.handleLogin)
+	mux.HandleFunc("POST /logout", s.handleLogout)
+
+	mux.HandleFunc("GET /", s.handleIndex)
+	mux.HandleFunc("GET /runs/{id}", s.handleRunPage)
+
+	mux.HandleFunc("GET /projects", s.handleProjects)
+	mux.HandleFunc("POST /projects", s.handleCreateProject)
+	mux.HandleFunc("POST /projects/{id}/rotate", s.handleRotate)
+
+	mux.HandleFunc("GET /admin/users", s.handleUsers)
+	mux.HandleFunc("POST /admin/users", s.handleCreateUser)
+	mux.HandleFunc("GET /admin/users/{id}", s.handleUserProjects)
+	mux.HandleFunc("POST /admin/users/{id}/projects", s.handleSetUserProjects)
+
 	mux.HandleFunc("POST /api/v1/runs", s.handleIngest)
 	mux.HandleFunc("GET /api/v1/runs", s.handleListAPI)
 	mux.HandleFunc("GET /api/v1/runs/{id}", s.handleGetAPI)
-	mux.HandleFunc("GET /runs/{id}", s.handleRunPage)
-	mux.HandleFunc("GET /", s.handleIndex)
 	return mux
 }
 
-func (s *Server) authorized(r *http.Request) bool {
-	tok := strings.TrimSpace(r.Header.Get("X-Sgate-Token"))
-	if tok == "" {
-		h := r.Header.Get("Authorization")
-		if strings.HasPrefix(h, "Bearer ") {
-			tok = strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
-		}
+// --- аутентификация ---
+
+func (s *Server) currentUser(r *http.Request) (User, bool) {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return User{}, false
 	}
-	if tok == "" {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(tok), []byte(s.token)) == 1
+	return s.store.SessionUser(c.Value)
 }
 
-func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
-	if !s.authorized(r) {
+func (s *Server) requireUser(w http.ResponseWriter, r *http.Request) (User, bool) {
+	u, ok := s.currentUser(r)
+	if ok {
+		return u, true
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/") {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
+		return User{}, false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
-	var run runs.Run
-	if err := json.NewDecoder(r.Body).Decode(&run); err != nil {
-		http.Error(w, "bad json: "+err.Error(), http.StatusBadRequest)
-		return
-	}
-	if strings.TrimSpace(run.Meta.Repo) == "" {
-		http.Error(w, "meta.repo обязателен", http.StatusBadRequest)
-		return
-	}
-	saved, err := s.store.Save(run)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(map[string]string{"id": saved.Meta.ID})
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
+	return User{}, false
 }
 
-func (s *Server) handleListAPI(w http.ResponseWriter, r *http.Request) {
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	list, err := s.store.List(limit)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (User, bool) {
+	u, ok := s.requireUser(w, r)
+	if !ok {
+		return User{}, false
 	}
-	out := make([]summary, 0, len(list))
-	for _, run := range list {
-		out = append(out, summarize(run))
+	if u.Role != "admin" {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return User{}, false
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(out)
+	return u, true
 }
 
-func (s *Server) handleGetAPI(w http.ResponseWriter, r *http.Request) {
-	run, err := s.store.Get(r.PathValue("id"))
-	if errors.Is(err, ErrNotFound) {
-		http.Error(w, "not found", http.StatusNotFound)
+func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.currentUser(r); ok {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(run)
+	s.render(w, "login", map[string]any{"Title": "Вход", "Error": r.URL.Query().Get("error") != ""})
 }
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	u, err := s.store.Authenticate(r.FormValue("email"), r.FormValue("password"))
+	if err != nil {
+		http.Redirect(w, r, "/login?error=1", http.StatusSeeOther)
+		return
+	}
+	token, err := s.store.CreateSession(u.ID)
+	if err != nil {
+		http.Error(w, "session", http.StatusInternalServerError)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookie,
+		Value:    token,
+		Path:     "/",
+		MaxAge:   int((12 * time.Hour).Seconds()),
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   s.secureRequest(r),
+	})
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		s.store.DeleteSession(c.Value)
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secureRequest(r),
+	})
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
+}
+
+func (s *Server) secureRequest(r *http.Request) bool {
+	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
+// --- страницы ---
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
-	list, err := s.store.List(50)
+	u, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	projects := s.store.ProjectsFor(u)
+	ids := make([]string, 0, len(projects))
+	byID := map[string]Project{}
+	for _, p := range projects {
+		ids = append(ids, p.ID)
+		byID[p.ID] = p
+	}
+	list, err := s.store.ListRuns(ids, 50)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	sums := make([]summary, 0, len(list))
 	for _, run := range list {
-		sums = append(sums, summarize(run))
+		sums = append(sums, summarize(run, byID))
 	}
-	s.render(w, "index", map[string]any{"Runs": sums, "Title": "Запуски SGATE"})
+	s.render(w, "index", map[string]any{
+		"Title": "Запуски SGATE", "User": u, "Runs": sums,
+		"IsAdmin": u.Role == "admin",
+	})
 }
 
 func (s *Server) handleRunPage(w http.ResponseWriter, r *http.Request) {
-	run, err := s.store.Get(r.PathValue("id"))
+	u, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	run, err := s.store.FindRun(u, r.PathValue("id"))
 	if errors.Is(err, ErrNotFound) {
 		http.NotFound(w, r)
 		return
@@ -167,12 +222,207 @@ func (s *Server) handleRunPage(w http.ResponseWriter, r *http.Request) {
 		return findings[i].Line < findings[j].Line
 	})
 	s.render(w, "run", map[string]any{
+		"Title":      run.Meta.Repo + " · " + run.Meta.ID,
+		"User":       u,
 		"Run":        run,
-		"Summary":    summarize(run),
+		"Repo":       displayRepo(run.Meta.Repo),
+		"Summary":    summarize(run, nil),
 		"Findings":   findings,
 		"ByAnalyzer": byAnalyzer(run.Findings),
-		"Title":      run.Meta.Repo + " · " + run.Meta.ID,
+		"IsAdmin":    u.Role == "admin",
 	})
+}
+
+func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	s.renderProjects(w, u, "", "")
+}
+
+func (s *Server) renderProjects(w http.ResponseWriter, u User, newToken, message string) {
+	s.render(w, "projects", map[string]any{
+		"Title": "Проекты", "User": u, "IsAdmin": true,
+		"Projects": s.store.ListProjects(), "NewToken": newToken, "Message": message,
+	})
+}
+
+func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	p, token, err := s.store.CreateProject(r.FormValue("name"), r.FormValue("repo"))
+	if err != nil {
+		s.renderProjects(w, u, "", err.Error())
+		return
+	}
+	s.renderProjects(w, u, token, "Проект создан: "+p.Name+". Токен показывается один раз.")
+}
+
+func (s *Server) handleRotate(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	token, err := s.store.RotateToken(r.PathValue("id"))
+	if err != nil {
+		s.renderProjects(w, u, "", err.Error())
+		return
+	}
+	s.renderProjects(w, u, token, "Токен обновлён; старый больше не принимает запуски.")
+}
+
+func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	s.renderUsers(w, u, "")
+}
+
+func (s *Server) renderUsers(w http.ResponseWriter, u User, message string) {
+	s.render(w, "users", map[string]any{
+		"Title": "Пользователи", "User": u, "IsAdmin": true,
+		"Users": s.store.ListUsers(), "Projects": s.store.ListProjects(), "Message": message,
+	})
+}
+
+func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	_, err := s.store.CreateUser(r.FormValue("email"), r.FormValue("password"),
+		r.FormValue("role"), r.Form["projects"])
+	if err != nil {
+		s.renderUsers(w, u, err.Error())
+		return
+	}
+	s.renderUsers(w, u, "Пользователь создан.")
+}
+
+func (s *Server) handleUserProjects(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	var target *User
+	for _, candidate := range s.store.ListUsers() {
+		if candidate.ID == r.PathValue("id") {
+			c := candidate
+			target = &c
+			break
+		}
+	}
+	if target == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method == http.MethodPost {
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "bad form", http.StatusBadRequest)
+			return
+		}
+		if err := s.store.SetUserProjects(target.ID, r.Form["projects"]); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	s.render(w, "user", map[string]any{
+		"Title": "Проекты пользователя", "User": u, "IsAdmin": true,
+		"Target": target, "Projects": s.store.ListProjects(),
+	})
+}
+
+func (s *Server) handleSetUserProjects(w http.ResponseWriter, r *http.Request) {
+	s.handleUserProjects(w, r)
+}
+
+// --- API ---
+
+func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
+	token := strings.TrimSpace(r.Header.Get("X-Sgate-Token"))
+	if token == "" {
+		if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
+			token = strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
+		}
+	}
+	project, ok := s.store.ProjectByToken(token)
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
+	var run runs.Run
+	if err := json.NewDecoder(r.Body).Decode(&run); err != nil {
+		http.Error(w, "bad json: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(run.Meta.Repo) == "" {
+		run.Meta.Repo = project.Repo
+	}
+	saved, err := s.store.SaveRun(project.ID, run)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(map[string]string{"id": saved.Meta.ID, "project": project.ID})
+}
+
+func (s *Server) handleListAPI(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	projects := s.store.ProjectsFor(u)
+	ids := make([]string, 0, len(projects))
+	byID := map[string]Project{}
+	for _, p := range projects {
+		ids = append(ids, p.ID)
+		byID[p.ID] = p
+	}
+	list, err := s.store.ListRuns(ids, limit)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	out := make([]summary, 0, len(list))
+	for _, run := range list {
+		out = append(out, summarize(run, byID))
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+func (s *Server) handleGetAPI(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	run, err := s.store.FindRun(u, r.PathValue("id"))
+	if errors.Is(err, ErrNotFound) {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(run)
 }
 
 func (s *Server) render(w http.ResponseWriter, name string, data any) {
@@ -185,6 +435,8 @@ func (s *Server) render(w http.ResponseWriter, name string, data any) {
 // summary — строка списка запусков.
 type summary struct {
 	ID        string
+	ProjectID string
+	Project   string
 	Repo      string
 	Commit    string
 	Started   time.Time
@@ -197,7 +449,7 @@ type summary struct {
 	Analyzers int
 }
 
-func summarize(run runs.Run) summary {
+func summarize(run runs.Run, byID map[string]Project) summary {
 	s := summary{
 		ID:        run.Meta.ID,
 		Repo:      displayRepo(run.Meta.Repo),
@@ -219,10 +471,14 @@ func summarize(run runs.Run) summary {
 			s.Low++
 		}
 	}
+	if byID != nil {
+		if p, ok := byID[run.Meta.Project]; ok {
+			s.ProjectID, s.Project = p.ID, p.Name
+		}
+	}
 	return s
 }
 
-// displayRepo показывает имя проекта, а не локальный путь сканирования.
 func displayRepo(repo string) string {
 	if repo == "" {
 		return "—"

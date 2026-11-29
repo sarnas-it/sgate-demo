@@ -8,16 +8,15 @@ import (
 	"code.sarnas.ru/sgate/internal/sarif"
 )
 
-func sampleRun(id string, started time.Time) runs.Run {
+func sampleRun(id string) runs.Run {
 	return runs.Run{
 		Meta: runs.Meta{
 			ID:        id,
 			Repo:      "github.com/acme/app",
 			Commit:    "abc1234",
 			Config:    "analyzers.yaml",
-			Started:   started,
+			Started:   time.Now().UTC(),
 			Analyzers: []string{"gosec", "ssa"},
-			Coverage:  map[string]int{"gosec": 42, "ssa": 40},
 		},
 		Findings: []sarif.Finding{
 			{Analyzer: "ssa", RuleID: "sgate-ssa-taint-sql", Severity: "high",
@@ -28,73 +27,133 @@ func sampleRun(id string, started time.Time) runs.Run {
 	}
 }
 
-func TestFileStoreSaveListGet(t *testing.T) {
+func TestBootstrapAndSessions(t *testing.T) {
 	store, err := NewFileStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	older := sampleRun("20261101T100000", time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC))
-	newer := sampleRun("20261102T100000", time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC))
-	if _, err := store.Save(older); err != nil {
-		t.Fatal(err)
+	if _, err := store.BootstrapAdmin("", ""); err == nil {
+		t.Fatal("без email/пароля первый админ не должен создаваться")
 	}
-	if _, err := store.Save(newer); err != nil {
-		t.Fatal(err)
-	}
-
-	list, err := store.List(10)
+	admin, err := store.BootstrapAdmin("Admin@Example.com", "long-password")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 2 || list[0].Meta.ID != newer.Meta.ID {
-		t.Fatalf("порядок запусков неверный: %+v", list)
+	if admin.Role != "admin" || admin.Email != "admin@example.com" {
+		t.Fatalf("админ создан неверно: %+v", admin)
 	}
-
-	got, err := store.Get(newer.Meta.ID)
+	if _, err := store.Authenticate("admin@example.com", "wrong"); err == nil {
+		t.Fatal("неверный пароль не должен проходить")
+	}
+	u, err := store.Authenticate("admin@example.com", "long-password")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Findings) != 2 || got.Meta.Repo != "github.com/acme/app" {
-		t.Fatalf("запуск прочитан неверно: %+v", got)
+	token, err := store.CreateSession(u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := store.SessionUser(token); !ok || got.ID != u.ID {
+		t.Fatal("сессия не находится")
+	}
+	store.DeleteSession(token)
+	if _, ok := store.SessionUser(token); ok {
+		t.Fatal("удалённая сессия должна быть недействительной")
 	}
 }
 
-func TestFileStoreRejectsBadIDAndIsIdempotent(t *testing.T) {
+func TestProjectTokenLifecycle(t *testing.T) {
 	store, err := NewFileStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	bad := sampleRun("../escape", time.Now())
-	if _, err := store.Save(bad); err == nil {
-		t.Fatal("id с '..' должен отвергаться")
-	}
-
-	run := sampleRun("same-id", time.Now())
-	if _, err := store.Save(run); err != nil {
-		t.Fatal(err)
-	}
-	run.Meta.Failed = []string{"gosec"}
-	if _, err := store.Save(run); err != nil {
-		t.Fatal(err)
-	}
-	list, err := store.List(10)
+	p, token, err := store.CreateProject("App", "github.com/acme/app")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 1 {
-		t.Fatalf("повторная отправка должна перезаписывать: %d запусков", len(list))
+	if got, ok := store.ProjectByToken(token); !ok || got.ID != p.ID {
+		t.Fatal("токен не находит проект")
 	}
-	if len(list[0].Meta.Failed) != 1 {
-		t.Fatalf("перезапись не применилась: %+v", list[0].Meta)
+	if _, _, err := store.CreateProject("Dup", "github.com/acme/app"); err == nil {
+		t.Fatal("дубликат repo должен отвергаться")
+	}
+	newToken, err := store.RotateToken(p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := store.ProjectByToken(token); ok {
+		t.Fatal("старый токен должен перестать работать")
+	}
+	if _, ok := store.ProjectByToken(newToken); !ok {
+		t.Fatal("новый токен не работает")
+	}
+	if _, ok := store.ProjectByToken("garbage"); ok {
+		t.Fatal("мусорный токен не должен проходить")
 	}
 }
 
-func TestGetMissing(t *testing.T) {
+func TestRunsIsolation(t *testing.T) {
 	store, err := NewFileStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Get("nope"); err != ErrNotFound {
-		t.Fatalf("ожидался ErrNotFound, получено %v", err)
+	pa, _, _ := store.CreateProject("A", "github.com/acme/a")
+	pb, _, _ := store.CreateProject("B", "github.com/acme/b")
+	ra, err := store.SaveRun(pa.ID, sampleRun("run-a"))
+	if err != nil {
+		t.Fatal(err)
 	}
+	if _, err := store.SaveRun(pb.ID, sampleRun("run-b")); err != nil {
+		t.Fatal(err)
+	}
+	if ra.Meta.Project != pa.ID {
+		t.Fatalf("project не проставлен: %+v", ra.Meta)
+	}
+	list, err := store.ListRuns([]string{pa.ID}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Meta.ID != "run-a" {
+		t.Fatalf("изоляция списка нарушена: %+v", list)
+	}
+	if _, err := store.GetRun(pb.ID, "run-a"); err != ErrNotFound {
+		t.Fatal("запуск чужого проекта не должен читаться")
+	}
+	if _, err := store.SaveRun("../bad", sampleRun("x")); err == nil {
+		t.Fatal("некорректный project id должен отвергаться")
+	}
+	if _, err := store.SaveRun(pa.ID, sampleRun("../x")); err == nil {
+		t.Fatal("некорректный run id должен отвергаться")
+	}
+}
+
+func TestUsersAndProjectsFor(t *testing.T) {
+	store, err := NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pa, _, _ := store.CreateProject("A", "github.com/acme/a")
+	pb, _, _ := store.CreateProject("B", "github.com/acme/b")
+	if _, err := store.CreateUser("v@example.com", "password-1", "viewer", []string{pa.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateUser("v@example.com", "password-2", "viewer", nil); err == nil {
+		t.Fatal("дубликат email должен отвергаться")
+	}
+	if _, err := store.CreateUser("x@example.com", "short", "viewer", nil); err == nil {
+		t.Fatal("короткий пароль должен отвергаться")
+	}
+	v, err := store.Authenticate("v@example.com", "password-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := store.ProjectsFor(v)
+	if len(got) != 1 || got[0].ID != pa.ID {
+		t.Fatalf("viewer видит не те проекты: %+v", got)
+	}
+	admin := User{Role: "admin"}
+	if len(store.ProjectsFor(admin)) != 2 {
+		t.Fatal("admin должен видеть все проекты")
+	}
+	_ = pb
 }

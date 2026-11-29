@@ -1,11 +1,15 @@
-// Package cabinet — SaaS-кабинет SGATE: приём запусков и просмотр результатов.
+// Package cabinet — SaaS-кабинет SGATE: пользователи, проекты, запуски.
 //
-// MVP хранит запуски файлами (runs/<id>.json) без внешней БД: данных пилота
-// немного, а сервис остаётся одним бинарником. Store — интерфейс, чтобы
-// позже заменить файлы на Postgres, не трогая HTTP-слой.
+// MVP хранит состояние (пользователи, проекты, сессии) в state.json, а
+// запуски — в runs/<project>/<id>.json. Store — интерфейс на будущее
+// (Postgres), HTTP-слой от хранилища не зависит.
 package cabinet
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,29 +21,68 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"code.sarnas.ru/sgate/internal/runs"
 	"code.sarnas.ru/sgate/internal/sarif"
 )
 
-// ErrNotFound — запуск не найден.
-var ErrNotFound = errors.New("запуск не найден")
+// Ошибки хранилища.
+var (
+	ErrNotFound      = errors.New("не найдено")
+	ErrUnauthorized  = errors.New("неверный логин или пароль")
+	ErrAlreadyExists = errors.New("уже существует")
+	ErrInvalid       = errors.New("некорректные данные")
+)
 
-// Store — хранилище запусков.
-type Store interface {
-	Save(r runs.Run) (runs.Run, error)
-	List(limit int) ([]runs.Run, error)
-	Get(id string) (runs.Run, error)
+// Project — репозиторий, токен которого принимает запуски.
+type Project struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Repo      string    `json:"repo"`
+	TokenHash string    `json:"token_hash"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
-var idPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+// User — пользователь кабинета: admin видит всё, viewer — только проекты
+// из списка Projects.
+type User struct {
+	ID           string    `json:"id"`
+	Email        string    `json:"email"`
+	PasswordHash string    `json:"password_hash"`
+	Role         string    `json:"role"`
+	Projects     []string  `json:"projects,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+}
 
-// FileStore хранит каждый запуск отдельным JSON-файлом.
+// Session — серверная сессия; в state.json лежит хеш токена.
+type Session struct {
+	UserID  string    `json:"user_id"`
+	Expires time.Time `json:"expires"`
+}
+
+type state struct {
+	Users    []User             `json:"users"`
+	Projects []Project          `json:"projects"`
+	Sessions map[string]Session `json:"sessions"`
+}
+
+// FileStore — файловое хранилище состояния и запусков.
 type FileStore struct {
-	dir string
-	mu  sync.RWMutex
+	dir      string
+	mu       sync.Mutex
+	st       state
+	sessions time.Duration
 }
 
-// NewFileStore создаёт хранилище в каталоге dir.
+var (
+	idPattern    = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	projectIDRe  = regexp.MustCompile(`^[a-f0-9]{8}$`)
+	sessionLife  = 12 * time.Hour
+	passwordCost = bcrypt.DefaultCost
+)
+
+// NewFileStore открывает (или создаёт) хранилище.
 func NewFileStore(dir string) (*FileStore, error) {
 	if dir == "" {
 		return nil, fmt.Errorf("каталог хранилища не задан")
@@ -47,17 +90,295 @@ func NewFileStore(dir string) (*FileStore, error) {
 	if err := os.MkdirAll(filepath.Join(dir, "runs"), 0o750); err != nil {
 		return nil, fmt.Errorf("хранилище: %w", err)
 	}
-	return &FileStore{dir: dir}, nil
+	s := &FileStore{dir: dir, sessions: sessionLife}
+	s.st = state{Sessions: map[string]Session{}}
+	raw, err := os.ReadFile(filepath.Join(dir, "state.json"))
+	if err == nil {
+		if err := json.Unmarshal(raw, &s.st); err != nil {
+			return nil, fmt.Errorf("state.json: %w", err)
+		}
+		if s.st.Sessions == nil {
+			s.st.Sessions = map[string]Session{}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return s, nil
 }
 
-// Save записывает запуск; повторная отправка с тем же id перезаписывает его
-// (идемпотентность важна для ретраев CI).
-func (s *FileStore) Save(r runs.Run) (runs.Run, error) {
+func (s *FileStore) persistLocked() error {
+	raw, err := json.MarshalIndent(s.st, "", "  ")
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(s.dir, "state.json")
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(raw, '\n'), 0o640); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// BootstrapAdmin создаёт первого администратора, если пользователей нет.
+// Пароль задаётся только при первом запуске.
+func (s *FileStore) BootstrapAdmin(email, password string) (User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.st.Users) > 0 {
+		return User{}, nil
+	}
+	if strings.TrimSpace(email) == "" || len(password) < 8 {
+		return User{}, fmt.Errorf("cabinet: нужны CABINET_ADMIN_EMAIL и CABINET_ADMIN_PASSWORD (мин. 8 символов)")
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), passwordCost)
+	if err != nil {
+		return User{}, err
+	}
+	u := User{
+		ID:           randomHex(8),
+		Email:        strings.ToLower(strings.TrimSpace(email)),
+		PasswordHash: string(hash),
+		Role:         "admin",
+		CreatedAt:    time.Now().UTC(),
+	}
+	s.st.Users = append(s.st.Users, u)
+	if err := s.persistLocked(); err != nil {
+		return User{}, err
+	}
+	return u, nil
+}
+
+// Authenticate проверяет логин и пароль.
+func (s *FileStore) Authenticate(email, password string) (User, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, u := range s.st.Users {
+		if u.Email != email {
+			continue
+		}
+		if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) != nil {
+			return User{}, ErrUnauthorized
+		}
+		return u, nil
+	}
+	return User{}, ErrUnauthorized
+}
+
+// CreateSession выдаёт токен сессии (в state.json — только хеш).
+func (s *FileStore) CreateSession(userID string) (string, error) {
+	token := randomToken(32)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.st.Sessions[sha256Hex(token)] = Session{UserID: userID, Expires: time.Now().Add(s.sessions)}
+	if err := s.persistLocked(); err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+// SessionUser возвращает пользователя по токену сессии.
+func (s *FileStore) SessionUser(token string) (User, bool) {
+	if token == "" {
+		return User{}, false
+	}
+	key := sha256Hex(token)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.st.Sessions[key]
+	if !ok || time.Now().After(sess.Expires) {
+		if ok {
+			delete(s.st.Sessions, key)
+			_ = s.persistLocked()
+		}
+		return User{}, false
+	}
+	for _, u := range s.st.Users {
+		if u.ID == sess.UserID {
+			return u, true
+		}
+	}
+	return User{}, false
+}
+
+// DeleteSession завершает сессию.
+func (s *FileStore) DeleteSession(token string) {
+	key := sha256Hex(token)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.st.Sessions, key)
+	_ = s.persistLocked()
+}
+
+// ListProjects возвращает все проекты (для администратора).
+func (s *FileStore) ListProjects() []Project {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Project, len(s.st.Projects))
+	copy(out, s.st.Projects)
+	return out
+}
+
+// ProjectsFor возвращает проекты, доступные пользователю.
+func (s *FileStore) ProjectsFor(u User) []Project {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if u.Role == "admin" {
+		out := make([]Project, len(s.st.Projects))
+		copy(out, s.st.Projects)
+		return out
+	}
+	want := map[string]bool{}
+	for _, id := range u.Projects {
+		want[id] = true
+	}
+	var out []Project
+	for _, p := range s.st.Projects {
+		if want[p.ID] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// CreateProject создаёт проект и возвращает одноразовый токен приёма.
+func (s *FileStore) CreateProject(name, repo string) (Project, string, error) {
+	name = strings.TrimSpace(name)
+	repo = strings.TrimSpace(repo)
+	if name == "" || repo == "" {
+		return Project{}, "", fmt.Errorf("%w: нужны name и repo", ErrInvalid)
+	}
+	token := "sgate_" + randomToken(24)
+	p := Project{ID: randomHex(4), Name: name, Repo: repo, TokenHash: sha256Hex(token), CreatedAt: time.Now().UTC()}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, old := range s.st.Projects {
+		if old.Repo == repo {
+			return Project{}, "", fmt.Errorf("%w: проект с repo %s уже есть", ErrAlreadyExists, repo)
+		}
+	}
+	s.st.Projects = append(s.st.Projects, p)
+	if err := os.MkdirAll(filepath.Join(s.dir, "runs", p.ID), 0o750); err != nil {
+		return Project{}, "", err
+	}
+	if err := s.persistLocked(); err != nil {
+		return Project{}, "", err
+	}
+	return p, token, nil
+}
+
+// RotateToken выдаёт новый токен проекта, старый перестаёт работать.
+func (s *FileStore) RotateToken(projectID string) (string, error) {
+	token := "sgate_" + randomToken(24)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.st.Projects {
+		if s.st.Projects[i].ID == projectID {
+			s.st.Projects[i].TokenHash = sha256Hex(token)
+			if err := s.persistLocked(); err != nil {
+				return "", err
+			}
+			return token, nil
+		}
+	}
+	return "", ErrNotFound
+}
+
+// ProjectByToken находит проект по токену приёма (сравнение хешей).
+func (s *FileStore) ProjectByToken(token string) (Project, bool) {
+	if !strings.HasPrefix(token, "sgate_") {
+		return Project{}, false
+	}
+	got := sha256Hex(token)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.st.Projects {
+		if subtle.ConstantTimeCompare([]byte(p.TokenHash), []byte(got)) == 1 {
+			return p, true
+		}
+	}
+	return Project{}, false
+}
+
+// ListUsers — пользователи без хешей паролей.
+func (s *FileStore) ListUsers() []User {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]User, 0, len(s.st.Users))
+	for _, u := range s.st.Users {
+		u.PasswordHash = ""
+		out = append(out, u)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Email < out[j].Email })
+	return out
+}
+
+// CreateUser создаёт пользователя (только администратор).
+func (s *FileStore) CreateUser(email, password, role string, projects []string) (User, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	role = strings.TrimSpace(role)
+	if !strings.Contains(email, "@") || len(password) < 8 {
+		return User{}, fmt.Errorf("%w: email и пароль (мин. 8 символов)", ErrInvalid)
+	}
+	if role != "admin" && role != "viewer" {
+		return User{}, fmt.Errorf("%w: роль admin или viewer", ErrInvalid)
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), passwordCost)
+	if err != nil {
+		return User{}, err
+	}
+	u := User{ID: randomHex(8), Email: email, PasswordHash: string(hash), Role: role,
+		Projects: projects, CreatedAt: time.Now().UTC()}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, old := range s.st.Users {
+		if old.Email == email {
+			return User{}, fmt.Errorf("%w: %s", ErrAlreadyExists, email)
+		}
+	}
+	s.st.Users = append(s.st.Users, u)
+	if err := s.persistLocked(); err != nil {
+		return User{}, err
+	}
+	u.PasswordHash = ""
+	return u, nil
+}
+
+// SetUserProjects меняет набор проектов viewer'а.
+func (s *FileStore) SetUserProjects(userID string, projects []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.st.Users {
+		if s.st.Users[i].ID == userID {
+			s.st.Users[i].Projects = projects
+			return s.persistLocked()
+		}
+	}
+	return ErrNotFound
+}
+
+// ProjectByID находит проект по id.
+func (s *FileStore) ProjectByID(id string) (Project, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.st.Projects {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return Project{}, false
+}
+
+// SaveRun сохраняет запуск в проект.
+func (s *FileStore) SaveRun(projectID string, r runs.Run) (runs.Run, error) {
+	if !projectIDRe.MatchString(projectID) {
+		return runs.Run{}, fmt.Errorf("%w: проект", ErrInvalid)
+	}
 	if r.Meta.ID == "" {
 		r.Meta.ID = runs.NewID(time.Now())
 	}
 	if !idPattern.MatchString(r.Meta.ID) {
-		return runs.Run{}, fmt.Errorf("недопустимый id запуска")
+		return runs.Run{}, fmt.Errorf("%w: id запуска", ErrInvalid)
 	}
 	if r.Meta.Started.IsZero() {
 		r.Meta.Started = time.Now().UTC()
@@ -65,67 +386,66 @@ func (s *FileStore) Save(r runs.Run) (runs.Run, error) {
 	if r.Findings == nil {
 		r.Findings = []sarif.Finding{}
 	}
+	r.Meta.Project = projectID
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	path := filepath.Join(s.dir, "runs", r.Meta.ID+".json")
+	dir := filepath.Join(s.dir, "runs", projectID)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return runs.Run{}, err
+	}
+	path := filepath.Join(dir, r.Meta.ID+".json")
 	tmp := path + ".tmp"
 	raw, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
-		return runs.Run{}, fmt.Errorf("сериализация: %w", err)
+		return runs.Run{}, err
 	}
 	if err := os.WriteFile(tmp, append(raw, '\n'), 0o640); err != nil {
-		return runs.Run{}, fmt.Errorf("запись: %w", err)
+		return runs.Run{}, err
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		return runs.Run{}, fmt.Errorf("переименование: %w", err)
-	}
-	return r, nil
+	return r, os.Rename(tmp, path)
 }
 
-// List возвращает запуски от новых к старым.
-func (s *FileStore) List(limit int) ([]runs.Run, error) {
+// ListRuns собирает запуски перечисленных проектов.
+func (s *FileStore) ListRuns(projectIDs []string, limit int) ([]runs.Run, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	entries, err := os.ReadDir(filepath.Join(s.dir, "runs"))
-	if err != nil {
-		return nil, fmt.Errorf("список: %w", err)
-	}
-	out := make([]runs.Run, 0, len(entries))
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+	var out []runs.Run
+	for _, pid := range projectIDs {
+		if !projectIDRe.MatchString(pid) {
 			continue
 		}
-		id := strings.TrimSuffix(e.Name(), ".json")
-		r, err := s.getFile(id)
+		entries, err := os.ReadDir(filepath.Join(s.dir, "runs", pid))
 		if err != nil {
 			continue
 		}
-		out = append(out, r)
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+				continue
+			}
+			r, err := s.getRunFile(pid, strings.TrimSuffix(e.Name(), ".json"))
+			if err == nil {
+				out = append(out, r)
+			}
+		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		return out[i].Meta.Started.After(out[j].Meta.Started)
-	})
+	sort.Slice(out, func(i, j int) bool { return out[i].Meta.Started.After(out[j].Meta.Started) })
 	if len(out) > limit {
 		out = out[:limit]
 	}
 	return out, nil
 }
 
-// Get читает один запуск.
-func (s *FileStore) Get(id string) (runs.Run, error) {
-	if !idPattern.MatchString(id) {
+// GetRun читает запуск проекта.
+func (s *FileStore) GetRun(projectID, id string) (runs.Run, error) {
+	if !projectIDRe.MatchString(projectID) || !idPattern.MatchString(id) {
 		return runs.Run{}, ErrNotFound
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.getFile(id)
+	return s.getRunFile(projectID, id)
 }
 
-func (s *FileStore) getFile(id string) (runs.Run, error) {
-	raw, err := os.ReadFile(filepath.Join(s.dir, "runs", id+".json"))
+func (s *FileStore) getRunFile(projectID, id string) (runs.Run, error) {
+	raw, err := os.ReadFile(filepath.Join(s.dir, "runs", projectID, id+".json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return runs.Run{}, ErrNotFound
 	}
@@ -134,7 +454,34 @@ func (s *FileStore) getFile(id string) (runs.Run, error) {
 	}
 	var r runs.Run
 	if err := json.Unmarshal(raw, &r); err != nil {
-		return runs.Run{}, fmt.Errorf("разбор %s: %w", id, err)
+		return runs.Run{}, err
 	}
 	return r, nil
+}
+
+// FindRun ищет запуск по id среди доступных пользователю проектов.
+func (s *FileStore) FindRun(u User, id string) (runs.Run, error) {
+	for _, p := range s.ProjectsFor(u) {
+		if r, err := s.GetRun(p.ID, id); err == nil {
+			return r, nil
+		}
+	}
+	return runs.Run{}, ErrNotFound
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b)
+}
+
+func randomToken(n int) string {
+	return randomHex(n)
+}
+
+func sha256Hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
 }
