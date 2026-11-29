@@ -157,3 +157,42 @@ func TestUsersAndProjectsFor(t *testing.T) {
 	}
 	_ = pb
 }
+
+// TestSaveNormalizesRepoAndConfig — в кабинете не должно быть пути с машины
+// разработчика: repo берётся из проекта, конфиг — только имя файла.
+func TestSaveNormalizesRepoAndConfig(t *testing.T) {
+	store, err := NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _, err := store.CreateProject("Demo", "sarnas-it/sgate-demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := sampleRun("norm-1")
+	run.Meta.Repo = "/home/basili4/GolandProjects/sgate-demo"
+	run.Meta.Config = "/home/basili4/GolandProjects/sgate-demo/core/analyzers.yaml"
+	run.Findings = []sarif.Finding{{Analyzer: "bandit", RuleID: "B404", Severity: "low", Message: "Consider possible security implications"}}
+
+	saved, err := store.SaveRun(p.ID, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Meta.Repo != "sarnas-it/sgate-demo" {
+		t.Fatalf("repo = %q", saved.Meta.Repo)
+	}
+	if saved.Meta.Config != "analyzers.yaml" {
+		t.Fatalf("config = %q", saved.Meta.Config)
+	}
+
+	got, err := store.GetRun(p.ID, "norm-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Meta.Repo != "sarnas-it/sgate-demo" || got.Meta.Config != "analyzers.yaml" {
+		t.Fatalf("при чтении не нормализовано: repo=%q config=%q", got.Meta.Repo, got.Meta.Config)
+	}
+	if Describe(got.Findings[0]) == "Consider possible security implications" {
+		t.Fatal("в UI попадёт английский текст вместо пояснения")
+	}
+}

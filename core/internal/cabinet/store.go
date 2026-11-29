@@ -386,9 +386,13 @@ func (s *FileStore) SaveRun(projectID string, r runs.Run) (runs.Run, error) {
 	if r.Findings == nil {
 		r.Findings = []sarif.Finding{}
 	}
-	r.Meta.Project = projectID
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	r.Meta.Project = projectID
+	if repo, ok := s.repoLocked(projectID); ok {
+		r.Meta.Repo = repo
+	}
+	r.Meta.Config = filepath.Base(r.Meta.Config)
 	dir := filepath.Join(s.dir, "runs", projectID)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return runs.Run{}, err
@@ -456,7 +460,29 @@ func (s *FileStore) getRunFile(projectID, id string) (runs.Run, error) {
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return runs.Run{}, err
 	}
+	// Старые запуски могли сохранить локальный путь и полный путь конфига:
+	// в кабинете показываем проект и имя файла, а не машину разработчика.
+	r.Meta.Project = projectID
+	if repo, ok := s.repo(projectID); ok {
+		r.Meta.Repo = repo
+	}
+	r.Meta.Config = filepath.Base(r.Meta.Config)
 	return r, nil
+}
+
+func (s *FileStore) repoLocked(projectID string) (string, bool) {
+	for _, p := range s.st.Projects {
+		if p.ID == projectID {
+			return p.Repo, true
+		}
+	}
+	return "", false
+}
+
+func (s *FileStore) repo(projectID string) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.repoLocked(projectID)
 }
 
 // FindRun ищет запуск по id среди доступных пользователю проектов.
