@@ -46,7 +46,13 @@ input,select{padding:7px 9px;border:1px solid #cbd5e1;border-radius:7px;font:inh
 button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;padding:8px 14px;font:inherit;cursor:pointer}
 .token{background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;padding:10px 12px;margin:10px 0}
 .msg{background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:8px 12px;margin:10px 0;font-size:13px}
-.login{max-width:380px;margin:80px auto}
+.login{max-width:400px;margin:64px auto;padding:26px}
+.login .brand{font-weight:700;font-size:22px;color:var(--bg);text-align:center;margin-bottom:6px}
+.login h1{text-align:center;margin-bottom:18px}
+.login form{display:flex;flex-direction:column;gap:14px;margin:0;align-items:stretch}
+.login label{font-size:13px}
+.login input{width:100%;min-width:0}
+.login button{width:100%}
 .checkboxes{display:flex;gap:12px;flex-wrap:wrap}
 .checkboxes label{flex-direction:row;align-items:center;gap:6px;color:var(--ink);font-size:13px}
 </style>
@@ -65,9 +71,10 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 
 {{define "login"}}{{template "head" .}}
 <main><div class="card login">
+<div class="brand">SGATE</div>
 <h1>Вход в кабинет</h1>
 {{if .Error}}<div class="failed">Неверный email или пароль.</div>{{end}}
-<form method="post" action="{{url "/login"}}" class="stack" style="flex-direction:column">
+<form method="post" action="{{url "/login"}}">
 <label>Email<input name="email" type="email" required autofocus></label>
 <label>Пароль<input name="password" type="password" required></label>
 <button class="primary" type="submit">Войти</button>
