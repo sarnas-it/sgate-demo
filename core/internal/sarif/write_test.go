@@ -63,3 +63,23 @@ func TestWriteStandardsTags(t *testing.T) {
 		}
 	}
 }
+
+// DAST-находка не имеет файла в репозитории: URI должен быть относительным,
+// иначе GitHub code scanning отвергает весь SARIF.
+func TestWriteDastURI(t *testing.T) {
+	findings := []Finding{{
+		Analyzer: "authz", RuleID: "authz-matrix", Severity: "high", Message: "IDOR",
+		File: "http://demo.local/api/projects/2?x=1", Line: 1, Fingerprint: "fp",
+	}}
+	var buf bytes.Buffer
+	if err := Write(&buf, findings, "SGATE-DAST"); err != nil {
+		t.Fatal(err)
+	}
+	raw := buf.String()
+	if strings.Contains(raw, `"uri": "http`) {
+		t.Fatalf("абсолютный URL в artifactLocation:\n%s", raw)
+	}
+	if !strings.Contains(raw, `"uri": "dast/demo.local/api/projects/2"`) {
+		t.Errorf("ожидался относительный псевдопуть, получено:\n%s", raw)
+	}
+}
