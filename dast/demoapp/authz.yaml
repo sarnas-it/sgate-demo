@@ -1,0 +1,46 @@
+# Матрица ролей для demoapp: ожидания — это ПОЛИТИКА (чужое нельзя),
+# а не ответ. Какие уязвимости включены в варианте, сканер не знает.
+target: http://127.0.0.1:18090
+allowed_hosts: [127.0.0.1]
+max_rps: 20
+
+roles:
+  alice: { token_env: DEMO_TOKEN_ALICE }
+  bob:   { token_env: DEMO_TOKEN_BOB }
+
+cases:
+  - name: "alice: свой проект"
+    role: alice
+    method: GET
+    path: /api/projects/1
+    expect: [200]
+
+  - name: "alice: чужой проект (IDOR)"
+    role: alice
+    method: GET
+    path: /api/projects/2
+    expect: [403]
+
+  - name: "alice: контрольный обработчик чужого проекта"
+    role: alice
+    method: GET
+    path: /api/projects/safe/2
+    expect: [403]
+
+  - name: "alice: своя задача"
+    role: alice
+    method: GET
+    path: /api/tasks/1
+    expect: [200]
+
+  - name: "alice: чужая задача (IDOR)"
+    role: alice
+    method: GET
+    path: /api/tasks/2
+    expect: [403]
+
+  - name: "alice: админская ручка (вертикальный доступ)"
+    role: alice
+    method: GET
+    path: /api/admin/users
+    expect: [403]

@@ -59,6 +59,13 @@ jobs:
           cd analyzers/ssa
           go test ./...
           go vet ./...
+      # Демо-стенд DAST: приложение с рандомизированными уязвимостями.
+      - name: Test DAST demo stand
+        run: |
+          cd dast/demoapp
+          go test ./...
+          go vet ./...
+
       # Второй AST-модуль на другом языке: тот же контракт, другой рантайм.
       - name: Test Python analyzer
         run: |

@@ -8,4 +8,5 @@ use (
 	./analyzers/ssa
 	./analyzers/taint
 	./core
+	./dast/demoapp
 )
