@@ -26,6 +26,12 @@ core/.sgate/
 # DAST artifacts
 dast/out/
 
+# собранные бинарники в корне (go build ./cmd/... без -o)
+/demoapp
+/sgatecabinet
+/sgatedast
+/sgate
+
 # SGATE analyzer cache
 .sgate-cache/
 

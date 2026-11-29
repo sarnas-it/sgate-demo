@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"code.sarnas.ru/sgate/internal/dast"
 	"code.sarnas.ru/sgate/internal/runs"
 	"code.sarnas.ru/sgate/internal/sarif"
 )
@@ -61,6 +62,8 @@ func NewServer(store *FileStore, base string) (*Server, error) {
 		"base":          func(p string) string { return filepath.Base(p) },
 		"endpoint":      endpoint,
 		"curl":          curlCommand,
+		"refs":          func(f sarif.Finding) string { return dast.RefLine(f.Refs) },
+		"statusClass":   statusClass,
 		"codeURL":       codeURL,
 		"why":           func(f sarif.Finding) string { w, _ := Explain(f); return w },
 		"fix":           func(f sarif.Finding) string { _, x := Explain(f); return x },
@@ -517,7 +520,7 @@ func (s *Server) handleProjectPage(w http.ResponseWriter, r *http.Request) {
 	sca, hasSCA := s.store.SCA(project.ID)
 	scaStats := sca.Stats()
 	scaStats.ProjectID, scaStats.Project = project.ID, project.Name
-	dast, hasDAST := s.store.DAST(project.ID)
+	dastRep, hasDAST := s.store.DAST(project.ID)
 	var latest *runs.Run
 	var latestFindings []sarif.Finding
 	latestMore := false
@@ -535,8 +538,9 @@ func (s *Server) handleProjectPage(w http.ResponseWriter, r *http.Request) {
 		"Title": project.Name, "User": u, "IsAdmin": u.Role == "admin",
 		"Project": project, "Runs": sums,
 		"HasSCA": hasSCA, "SCA": sca, "SCAStats": scaStats, "SCARows": scaRows(sca),
-		"HasDAST": hasDAST, "DAST": dast, "DASTStats": dast.Stats(),
-		"Latest": latest, "LatestFindings": latestFindings, "LatestMore": latestMore,
+		"HasDAST": hasDAST, "DAST": dastRep, "DASTStats": dastRep.Stats(),
+		"WGTCoverage": dast.Coverage(dastRep.Scanners),
+		"Latest":      latest, "LatestFindings": latestFindings, "LatestMore": latestMore,
 	})
 }
 
@@ -702,6 +706,20 @@ func summarize(run runs.Run, byID map[string]Project) summary {
 		}
 	}
 	return s
+}
+
+// statusClass — цвет статуса в чек-листе WSTG.
+func statusClass(status string) string {
+	switch status {
+	case "проверено":
+		return "sev-low"
+	case "находки":
+		return "sev-high"
+	case "частично":
+		return "sev-med"
+	default:
+		return "sev-info"
+	}
 }
 
 // endpoint показывает метод и путь запроса: для DAST нет «файла:строки»,

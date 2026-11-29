@@ -31,6 +31,21 @@ type Finding struct {
 	Marking string `json:"marking,omitempty"`
 	// Evidence — что отправлено и что получено (DAST). Секреты замаскированы.
 	Evidence *Evidence `json:"evidence,omitempty"`
+	// Refs — привязка к внешним стандартам: WSTG, ASVS, CWE, OWASP Top 10.
+	Refs *Refs `json:"refs,omitempty"`
+}
+
+// Refs — номера пунктов стандартов, к которым относится находка.
+type Refs struct {
+	WSTG  []string `json:"wstg,omitempty"`
+	ASVS  []string `json:"asvs,omitempty"`
+	CWE   []string `json:"cwe,omitempty"`
+	Top10 []string `json:"top10,omitempty"`
+}
+
+// Empty — привязки нет.
+func (r Refs) Empty() bool {
+	return len(r.WSTG) == 0 && len(r.ASVS) == 0 && len(r.CWE) == 0 && len(r.Top10) == 0
 }
 
 // Evidence — запрос и ответ, на которых получена DAST-находка. Это

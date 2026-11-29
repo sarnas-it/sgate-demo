@@ -343,7 +343,7 @@ func TestProjectPageWithSCAAndDAST(t *testing.T) {
 		t.Fatalf("SCA ingest: %v %v", err, resp.StatusCode)
 	}
 	// DAST
-	dast := []byte(`{"scanners":["passive-wstg","authz"],"findings":[{"analyzer":"authz","rule_id":"authz-matrix","severity":"high","message":"роль user получила 200 на чужой проект","file":"http://demo/api/projects/2","line":1,"evidence":{"method":"GET","url":"http://demo/api/projects/2","request_headers":{"Authorization":"Bearer ${DEMO_TOKEN_ALICE}"},"status":200,"response_headers":{"Content-Type":"application/json"},"response_body":"{\"id\":2,\"name\":\"чужой проект\"}"}}]}`)
+	dast := []byte(`{"scanners":["passive-wstg","authz"],"findings":[{"analyzer":"authz","rule_id":"authz-matrix","severity":"high","message":"роль user получила 200 на чужой проект","file":"http://demo/api/projects/2","line":1,"evidence":{"method":"GET","url":"http://demo/api/projects/2","request_headers":{"Authorization":"Bearer ${DEMO_TOKEN_ALICE}"},"status":200,"response_headers":{"Content-Type":"application/json"},"response_body":"{\"id\":2,\"name\":\"чужой проект\"}"},"refs":{"wstg":["WSTG-ATHZ-04"],"asvs":["V8.2.2"],"cwe":["CWE-639"],"top10":["A01:2021"]}}]}`)
 	req, _ = http.NewRequest(http.MethodPost, env.ts.URL+"/api/v1/dast", bytes.NewReader(dast))
 	req.Header.Set("Authorization", "Bearer "+env.tokenA)
 	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != http.StatusCreated {
@@ -362,6 +362,7 @@ func TestProjectPageWithSCAAndDAST(t *testing.T) {
 		"DAST", "ATHZ: проверено", "роль user получила 200",
 		"запрос и ответ", "GET /api/projects/2", "получено:", "чужой проект", "Content-Type: application/json",
 		"проверить curl:", "curl -sS -i -X GET", `Bearer ${DEMO_TOKEN_ALICE}`,
+		"Стандарты:", "WSTG-ATHZ-04", "V8.2.2", "Покрытие OWASP WSTG", "WSTG-ATHZ-02",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("страница проекта не содержит %q", want)

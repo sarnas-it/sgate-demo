@@ -47,6 +47,7 @@ details.orig{margin-top:4px;font-size:12px}
 details.orig summary{cursor:pointer;color:var(--muted)}
 .ev{margin-top:4px;padding:8px 10px;background:#f8fafc;border:1px solid var(--line);border-radius:6px}
 .ev .lbl{font-weight:600;color:#334155}
+.std{margin-top:3px;font-size:11.5px}
 .curl{margin-top:8px}
 .curl textarea{width:100%;margin:4px 0 2px;padding:8px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;resize:vertical;min-width:0}
 .ev pre{margin:6px 0 2px;padding:8px;background:#0f172a;color:#e2e8f0;border-radius:6px;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto}
@@ -415,6 +416,7 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <tr>
 <td><span class="chip {{sevClass .Severity}}">{{sevLabel .Severity}}</span></td>
 <td>{{.Message}}
+{{with refs .}}<div class="muted std">Стандарты: {{.}}</div>{{end}}
 {{with .Evidence}}<details class="orig"><summary>запрос и ответ</summary>
 <div class="ev">
 <div><span class="lbl">отправлено:</span> <code>{{.Method}} {{.URL}}</code></div>
@@ -436,5 +438,23 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 {{else}}<div class="empty">Отклонений DAST нет.</div>{{end}}
 {{else}}<div class="empty">DAST-отчёт не загружен.</div>{{end}}
 </div>
+
+{{if .WGTCoverage}}
+<div class="card">
+<h2>Покрытие OWASP WSTG</h2>
+<div class="legend">Чек-лист пентестера: что проверено автоматически, где есть находки и что осталось руками.</div>
+<table>
+<thead><tr><th>Пункт WSTG</th><th>Статус</th><th>Ограничение</th></tr></thead>
+<tbody>
+{{range .WGTCoverage}}
+<tr>
+<td>{{.Title}}</td>
+<td><span class="chip {{statusClass .Status}}">{{.Status}}</span></td>
+<td class="muted">{{.Reason}}</td>
+</tr>
+{{end}}
+</tbody></table>
+</div>
+{{end}}
 </main>{{template "foot"}}{{end}}
 `

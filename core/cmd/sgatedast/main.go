@@ -36,6 +36,8 @@ func main() {
 		runBrute(os.Args[2:])
 	case "anon":
 		runAnon(os.Args[2:])
+	case "checklist":
+		runChecklist(os.Args[2:])
 	case "report":
 		runReport(os.Args[2:])
 	default:
@@ -45,7 +47,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: sgatedast discover|scan|passive|authz|brute|anon|report [flags]")
+	fmt.Fprintln(os.Stderr, "usage: sgatedast discover|scan|passive|authz|brute|anon|checklist|report [flags]")
 }
 
 func runDiscover(args []string) {
@@ -345,6 +347,71 @@ func writeFindings(findings []sarif.Finding, out, findingsOut, block string) {
 			fail(err)
 		}
 	}
+}
+
+// runChecklist пишет чек-лист пентестера по уже собранным находкам.
+func runChecklist(args []string) {
+	fs := flag.NewFlagSet("checklist", flag.ExitOnError)
+	findingsList := fs.String("findings", "", "JSON-отчёты сканеров через запятую")
+	scanners := fs.String("scanners", "", "запущенные сканеры через запятую (для 0 находок)")
+	target := fs.String("target", "", "цель проверки")
+	out := fs.String("out", "dast/out/checklist.md", "markdown-чек-лист")
+	fs.Parse(args)
+	if *findingsList == "" && *scanners == "" {
+		fail(fmt.Errorf("нужен -findings или -scanners"))
+	}
+	var findings []sarif.Finding
+	for _, path := range splitList(*findingsList) {
+		part, err := loadFindings(path)
+		if err != nil {
+			fail(err)
+		}
+		findings = append(findings, part...)
+	}
+	dast.Annotate(findings)
+	items := dast.Checklist(findings, splitList(*scanners))
+	if err := os.MkdirAll(filepath.Dir(*out), 0o755); err != nil {
+		fail(err)
+	}
+	f, err := os.Create(*out)
+	if err != nil {
+		fail(err)
+	}
+	defer f.Close()
+	if err := dast.WriteChecklist(f, *target, items); err != nil {
+		fail(err)
+	}
+	checked, partial, missing := dast.ChecklistSummary(items)
+	fmt.Fprintf(os.Stderr, "чек-лист: %s (проверено %d, частично/находки %d, не проверено %d)\n", *out, checked, partial, missing)
+}
+
+// loadFindings читает массив находок или отчёт кабинета {"findings": [...]}.
+func loadFindings(path string) ([]sarif.Finding, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	var findings []sarif.Finding
+	if err := json.Unmarshal(raw, &findings); err == nil {
+		return findings, nil
+	}
+	var wrapper struct {
+		Findings []sarif.Finding `json:"findings"`
+	}
+	if err := json.Unmarshal(raw, &wrapper); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	return wrapper.Findings, nil
+}
+
+func splitList(s string) []string {
+	out := make([]string, 0, 4)
+	for _, part := range strings.Split(s, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 func runReport(args []string) {
