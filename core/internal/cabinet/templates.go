@@ -143,7 +143,8 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 {{if .RuleID}}<div class="muted">Правило: {{.Analyzer}}/{{.RuleID}}</div>{{end}}
 {{if .Message}}<div class="muted">{{.Message}}</div>{{end}}
 </details>{{end}}</td>
-<td><code>{{.File}}:{{.Line}}</code></td>
+{{$url := codeURL $.Run.Meta.Repo $.Run.Meta.Commit .File .Line}}
+<td>{{if $url}}<a href="{{$url}}" target="_blank" rel="noopener" title="{{.File}}:{{.Line}}">{{base .File}}:{{.Line}}</a>{{else}}<code title="{{.File}}:{{.Line}}">{{base .File}}:{{.Line}}</code>{{end}}</td>
 <td>{{analyzerName .Analyzer}}{{if .GOSTType}}<div class="muted">ГОСТ {{.GOSTType}}</div>{{end}}</td>
 </tr>
 {{end}}

@@ -29,3 +29,23 @@ func TestDescribeUsesRussianSummaries(t *testing.T) {
 		})
 	}
 }
+
+func TestCodeURL(t *testing.T) {
+	sha := "25a69d88a7bf0123456789abcdef0123456789ab"
+	cases := []struct {
+		repo, commit, file string
+		line               int
+		want               string
+	}{
+		{"sarnas-it/sgate-demo", sha, "scripts/real-cve-corpus.py", 44,
+			"https://github.com/sarnas-it/sgate-demo/blob/" + sha + "/scripts/real-cve-corpus.py#L44"},
+		{"/home/user/repo", sha, "a.go", 1, ""},
+		{"sarnas-it/sgate-demo", "", "a.go", 1, ""},
+		{"sarnas-it/sgate-demo", sha, "../etc/passwd", 1, ""},
+	}
+	for _, tc := range cases {
+		if got := codeURL(tc.repo, tc.commit, tc.file, tc.line); got != tc.want {
+			t.Errorf("codeURL(%q,%q,%q,%d) = %q, ожидалось %q", tc.repo, tc.commit, tc.file, tc.line, got, tc.want)
+		}
+	}
+}

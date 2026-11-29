@@ -241,6 +241,7 @@ func TestRunPageHumanReadable(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := sampleRun("bandit-run")
+	run.Meta.Commit = "25a69d88a7bf0123456789abcdef0123456789ab"
 	run.Findings = []sarif.Finding{{
 		Analyzer: "bandit", RuleID: "B404", Severity: "low",
 		Message: "Consider possible security implications associated with the subprocess module",
@@ -264,7 +265,10 @@ func TestRunPageHumanReadable(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
-	for _, want := range []string{"Импортирован модуль subprocess", "Bandit · Python", "<th>Проблема</th>", "<th>Источник</th>"} {
+	for _, want := range []string{
+		"Импортирован модуль subprocess", "Bandit · Python", "<th>Проблема</th>", "<th>Источник</th>",
+		"https://github.com/sarnas-it/sgate-demo/blob/25a69d88a7bf0123456789abcdef0123456789ab/scripts/tool.py#L10",
+	} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("карточка не содержит %q", want)
 		}
