@@ -269,6 +269,7 @@ func TestRunPageHumanReadable(t *testing.T) {
 		"Импортирован модуль subprocess", "Bandit · Python", "<th>Проблема</th>", "<th>Источник</th>",
 		"https://github.com/sarnas-it/sgate-demo/blob/25a69d88a7bf0123456789abcdef0123456789ab/scripts/tool.py#L10",
 		"Почему:", "Что делать:", "Проверяли:", "Bandit · Python",
+		"SCA-отчёт для проекта ещё не загружен.",
 	} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("карточка не содержит %q", want)
@@ -308,6 +309,20 @@ func TestSCAIngestAndPage(t *testing.T) {
 		}
 	}
 
+	// Карточка запуска — страница проекта: на ней и зависимости, и другие запуски.
+	if _, err := env.store.SaveRun(env.pa.ID, sampleRun("run-a2")); err != nil {
+		t.Fatal(err)
+	}
+	code, runPage := fetch(t, c, env.ts.URL+"/runs/run-a")
+	if code != http.StatusOK {
+		t.Fatalf("карточка запуска: код %d", code)
+	}
+	for _, want := range []string{"Уязвимые зависимости", "next", "16.3.8", "Другие запуски проекта", "run-a2", "все зависимости проекта"} {
+		if !strings.Contains(runPage, want) {
+			t.Errorf("карточка запуска не содержит %q", want)
+		}
+	}
+
 	// viewer без этого проекта не видит отчёт.
 	if _, err := env.store.CreateUser("other@example.com", "other-pass", "viewer", []string{env.pb.ID}); err != nil {
 		t.Fatal(err)
@@ -315,5 +330,43 @@ func TestSCAIngestAndPage(t *testing.T) {
 	vc := login(t, env.ts, "other@example.com", "other-pass")
 	if code, _ := fetch(t, vc, env.ts.URL+"/sca/"+env.pa.ID); code != http.StatusNotFound {
 		t.Errorf("чужой SCA: код %d, ожидался 404", code)
+	}
+}
+
+func TestProjectPageWithSCAAndDAST(t *testing.T) {
+	env := setupEnv(t)
+	// SCA
+	sca := []byte(`{"checked":12,"vulnerable":[{"ecosystem":"npm","name":"next","version":"16.3.8","advisories":[{"id":"GHSA-x","severity":"CRITICAL","summary":"RCE","fixed":["16.4.1"]}]}]}`)
+	req, _ := http.NewRequest(http.MethodPost, env.ts.URL+"/api/v1/sca", bytes.NewReader(sca))
+	req.Header.Set("Authorization", "Bearer "+env.tokenA)
+	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != http.StatusCreated {
+		t.Fatalf("SCA ingest: %v %v", err, resp.StatusCode)
+	}
+	// DAST
+	dast := []byte(`{"scanners":["passive-wstg","authz"],"findings":[{"analyzer":"authz","rule_id":"authz-matrix","severity":"high","message":"роль user получила 200 на чужой проект","file":"/api/projects/2","line":1}]}`)
+	req, _ = http.NewRequest(http.MethodPost, env.ts.URL+"/api/v1/dast", bytes.NewReader(dast))
+	req.Header.Set("Authorization", "Bearer "+env.tokenA)
+	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != http.StatusCreated {
+		t.Fatalf("DAST ingest: %v %v", err, resp.StatusCode)
+	}
+
+	c := login(t, env.ts, "admin@example.com", "admin-pass")
+	code, page := fetch(t, c, env.ts.URL+"/projects/"+env.pa.ID)
+	if code != http.StatusOK {
+		t.Fatalf("страница проекта: код %d", code)
+	}
+	for _, want := range []string{
+		"Alpha", "github.com/acme/a", "Проверки (SAST)", "run-a",
+		"Уязвимые зависимости", "next", "16.3.8", "GHSA-x",
+		"DAST", "ATHZ: проверено", "роль user получила 200",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("страница проекта не содержит %q", want)
+		}
+	}
+	// Связь: карточка запуска ведёт на страницу проекта.
+	_, runPage := fetch(t, c, env.ts.URL+"/runs/run-a")
+	if !strings.Contains(runPage, "/projects/"+env.pa.ID) {
+		t.Error("карточка запуска не ссылается на страницу проекта")
 	}
 }

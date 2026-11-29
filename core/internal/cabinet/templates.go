@@ -96,7 +96,7 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <tbody>
 {{range .Runs}}
 <tr>
-<td>{{if .Project}}{{.Project}}{{else}}<span class="muted">—</span>{{end}}</td>
+<td>{{if .ProjectID}}<a href="{{url "/projects/"}}{{.ProjectID}}">{{.Project}}</a>{{else if .Project}}{{.Project}}{{else}}<span class="muted">—</span>{{end}}</td>
 <td><a href="{{url "/runs/"}}{{.ID}}">{{.Repo}}</a>{{if .Failed}}<div class="failed">сбой: {{range .Failed}}{{.}} {{end}}</div>{{end}}</td>
 <td class="muted">{{date .Started}}<br><code>{{.ID}}</code></td>
 <td><a href="{{url "/runs/"}}{{.ID}}">{{.Total}}</a></td>
@@ -136,7 +136,8 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 {{define "run"}}{{template "head" .}}
 <main>
 <div class="card">
-<h1>{{.Repo}}</h1>
+<h1>{{.Project.Name}}</h1>
+<div class="muted" style="margin:-4px 0 6px">{{.Repo}} · <a href="{{url "/projects/"}}{{.Project.ID}}">страница проекта</a></div>
 <div class="legend">Результаты проверки репозитория. «Уровень» — насколько опасно; «Проблема» — что нашёл анализатор; «Где» — место в коде; «Источник» — чем найдено.</div>
 <div class="muted">
 запуск <code>{{.Run.Meta.ID}}</code>
@@ -182,6 +183,49 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <div class="card empty">Находок нет. Проверьте строку «Проверяли» выше: возможно, часть анализаторов не запускалась.</div>
 {{end}}
 
+{{if .HasSCA}}
+<div class="card">
+<h2>Уязвимые зависимости</h2>
+<div class="legend">SCA (Deps), последний отчёт проекта от {{date .SCA.Updated}}, проверено пакетов: {{.SCAStats.Checked}}.</div>
+<div class="chips">
+<span class="chip sev-crit">критично {{.SCAStats.Critical}}</span>
+<span class="chip sev-high">высоких {{.SCAStats.High}}</span>
+<span class="chip sev-med">средних {{.SCAStats.Medium}}</span>
+<span class="chip sev-low">низких {{.SCAStats.Low}}</span>
+</div>
+{{if .SCARows}}
+<table>
+<thead><tr><th>Уровень</th><th>Пакет</th><th>Advisory</th><th>Что</th><th>Исправлено в</th></tr></thead>
+<tbody>
+{{range .SCARows}}
+<tr>
+<td><span class="chip {{sevClass .Severity}}">{{sevLabel .Severity}}</span></td>
+<td><code>{{.Package}}</code> {{.Version}}</td>
+<td><code>{{.Advisory}}</code></td>
+<td>{{.Summary}}</td>
+<td class="muted">{{if .Fixed}}{{.Fixed}}{{else}}—{{end}}</td>
+</tr>
+{{end}}
+</tbody></table>
+{{else}}<div class="empty">Уязвимых зависимостей в последнем отчёте нет.</div>{{end}}
+<p><a href="{{url "/sca/"}}{{.Project.ID}}">все зависимости проекта</a></p>
+</div>
+{{else}}
+<div class="card empty">SCA-отчёт для проекта ещё не загружен.</div>
+{{end}}
+
+{{if .OtherRuns}}
+<div class="card">
+<h2>Другие запуски проекта</h2>
+<table>
+<thead><tr><th>Когда</th><th>Запуск</th><th>Находок</th><th>Высоких</th></tr></thead>
+<tbody>
+{{range .OtherRuns}}
+<tr><td class="muted">{{date .Started}}</td><td><a href="{{url "/runs/"}}{{.ID}}"><code>{{.ID}}</code></a></td><td>{{.Total}}</td><td>{{.High}}</td></tr>
+{{end}}
+</tbody></table>
+</div>
+{{end}}
 </main>{{template "foot"}}{{end}}
 
 {{define "projects"}}{{template "head" .}}
@@ -269,6 +313,88 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 {{else}}
 <div class="empty">Уязвимых зависимостей в последнем отчёте нет.</div>
 {{end}}
+</div>
+</main>{{template "foot"}}{{end}}
+{{define "project"}}{{template "head" .}}
+<main>
+<div class="card">
+<h1>{{.Project.Name}}</h1>
+<div class="legend">Репозиторий <code>{{.Project.Repo}}</code> · создан {{date .Project.CreatedAt}}</div>
+</div>
+
+<div class="card">
+<h2>Проверки (SAST)</h2>
+{{if .Runs}}
+<table>
+<thead><tr><th>Когда</th><th>Запуск</th><th>Находок</th><th>Высоких</th><th>Сбойные</th></tr></thead>
+<tbody>
+{{range .Runs}}
+<tr>
+<td class="muted">{{date .Started}}</td>
+<td><a href="{{url "/runs/"}}{{.ID}}"><code>{{.ID}}</code></a></td>
+<td>{{.Total}}</td><td>{{.High}}</td>
+<td class="muted">{{if .Failed}}{{range .Failed}}{{.}} {{end}}{{else}}—{{end}}</td>
+</tr>
+{{end}}
+</tbody></table>
+{{else}}<div class="empty">Запусков ещё нет.</div>{{end}}
+</div>
+
+<div class="card">
+<h2>Уязвимые зависимости</h2>
+{{if .HasSCA}}
+<div class="legend">SCA (Deps), последний отчёт от {{date .SCA.Updated}}, проверено пакетов: {{.SCAStats.Checked}}.</div>
+<div class="chips">
+<span class="chip sev-crit">критично {{.SCAStats.Critical}}</span>
+<span class="chip sev-high">высоких {{.SCAStats.High}}</span>
+<span class="chip sev-med">средних {{.SCAStats.Medium}}</span>
+<span class="chip sev-low">низких {{.SCAStats.Low}}</span>
+</div>
+{{if .SCARows}}
+<table>
+<thead><tr><th>Уровень</th><th>Пакет</th><th>Advisory</th><th>Что</th><th>Исправлено в</th></tr></thead>
+<tbody>
+{{range .SCARows}}
+<tr>
+<td><span class="chip {{sevClass .Severity}}">{{sevLabel .Severity}}</span></td>
+<td><code>{{.Package}}</code> {{.Version}}</td>
+<td><code>{{.Advisory}}</code></td>
+<td>{{.Summary}}</td>
+<td class="muted">{{if .Fixed}}{{.Fixed}}{{else}}—{{end}}</td>
+</tr>
+{{end}}
+</tbody></table>
+{{else}}<div class="empty">Уязвимых зависимостей нет.</div>{{end}}
+<p><a href="{{url "/sca/"}}{{.Project.ID}}">отдельная страница зависимостей</a></p>
+{{else}}<div class="empty">SCA-отчёт не загружен.</div>{{end}}
+</div>
+
+<div class="card">
+<h2>DAST</h2>
+{{if .HasDAST}}
+<div class="legend">Последний отчёт от {{date .DASTStats.Updated}}. Сканеры: {{range .DASTStats.Scanners}}<code>{{.}}</code> {{end}}</div>
+<div class="chips">
+<span class="chip {{if .DASTStats.ATHZ}}sev-low{{else}}sev-med{{end}}">ATHZ: {{if .DASTStats.ATHZ}}проверено{{else}}не проверено{{end}}</span>
+<span class="chip sev-crit">критично {{.DASTStats.Critical}}</span>
+<span class="chip sev-high">высоких {{.DASTStats.High}}</span>
+<span class="chip sev-med">средних {{.DASTStats.Medium}}</span>
+<span class="chip sev-low">низких {{.DASTStats.Low}}</span>
+</div>
+{{if .DAST.Findings}}
+<table>
+<thead><tr><th>Уровень</th><th>Проблема</th><th>Где</th><th>Источник</th></tr></thead>
+<tbody>
+{{range .DAST.Findings}}
+<tr>
+<td><span class="chip {{sevClass .Severity}}">{{sevLabel .Severity}}</span></td>
+<td>{{.Message}}</td>
+<td><code>{{base .File}}:{{.Line}}</code></td>
+<td>{{analyzerName .Analyzer}}</td>
+</tr>
+{{end}}
+</tbody></table>
+{{else}}<div class="empty">Отклонений DAST нет.</div>{{end}}
+{{else}}<div class="empty">DAST-отчёт не загружен.</div>{{end}}
 </div>
 </main>{{template "foot"}}{{end}}
 `
