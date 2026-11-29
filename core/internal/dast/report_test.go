@@ -32,3 +32,23 @@ func TestWriteMarkdown(t *testing.T) {
 		}
 	}
 }
+
+// TestAuthzScannerMarksATHZCovered — если матрица ролей выполнялась, ATHZ
+// считается проверенным, даже когда отклонений нет (0 находок).
+func TestAuthzScannerMarksATHZCovered(t *testing.T) {
+	var b bytes.Buffer
+	r := Report{
+		Target:   "http://127.0.0.1:18081",
+		Scanners: []string{"passive-wstg", "authz"},
+	}
+	if err := WriteMarkdown(&b, r); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	if !strings.Contains(out, "ATHZ — авторизация | проверено") {
+		t.Fatalf("ATHZ не помечен проверенным:\n%s", out)
+	}
+	if strings.Contains(out, "ATHZ — авторизация | не проверено") {
+		t.Fatal("ATHZ остался «не проверено» при выполненной матрице")
+	}
+}

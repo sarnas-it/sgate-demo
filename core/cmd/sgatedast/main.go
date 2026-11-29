@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"code.sarnas.ru/sgate/internal/dast"
@@ -29,6 +30,8 @@ func main() {
 		runScan(os.Args[2:])
 	case "passive":
 		runPassive(os.Args[2:])
+	case "authz":
+		runAuthz(os.Args[2:])
 	case "report":
 		runReport(os.Args[2:])
 	default:
@@ -275,6 +278,7 @@ func runReport(args []string) {
 	outDir := fs.String("out", "dast/out", "каталог отчётов")
 	target := fs.String("target", "", "цель для отчёта")
 	policyPath := fs.String("policy", "", "путь к dast/policy.yaml")
+	extraScanners := fs.String("scanners", "", "дополнительные сканеры через запятую (например, authz при 0 находок)")
 	block := fs.String("block", "high", "порог, если нет policy")
 	sarifOut := fs.String("sarif-out", "", "SARIF-отчёт")
 	fs.Parse(args)
@@ -304,11 +308,18 @@ func runReport(args []string) {
 	}
 	seen := map[string]bool{}
 	var scanners []string
-	for _, f := range findings {
-		if !seen[f.Analyzer] {
-			seen[f.Analyzer] = true
-			scanners = append(scanners, f.Analyzer)
+	addScanner := func(name string) {
+		name = strings.TrimSpace(name)
+		if name != "" && !seen[name] {
+			seen[name] = true
+			scanners = append(scanners, name)
 		}
+	}
+	for _, f := range findings {
+		addScanner(f.Analyzer)
+	}
+	for _, name := range strings.Split(*extraScanners, ",") {
+		addScanner(name)
 	}
 	if err := os.MkdirAll(*outDir, 0o755); err != nil {
 		fail(err)
@@ -353,4 +364,59 @@ func writeSARIF(path string, findings []sarif.Finding) error {
 func fail(err error) {
 	fmt.Fprintln(os.Stderr, "sgatedast:", err)
 	os.Exit(2)
+}
+
+// runAuthz выполняет матрицу ролей (ATHZ): сверяет фактические коды ответов
+// с ожидаемыми для каждой роли. Отклонение — находка, а не «нет данных».
+func runAuthz(args []string) {
+	fs := flag.NewFlagSet("authz", flag.ExitOnError)
+	matrixPath := fs.String("matrix", "", "файл матрицы ролей")
+	out := fs.String("out", "dast/out/authz.json", "JSON-отчёт")
+	sarifOut := fs.String("sarif-out", "", "SARIF-отчёт")
+	findingsOut := fs.String("findings-out", "", "дописать находки в общий JSONL")
+	block := fs.String("block", "high", "порог блокировки")
+	fs.Parse(args)
+	if *matrixPath == "" {
+		fail(fmt.Errorf("нужен -matrix"))
+	}
+
+	m, err := dast.LoadAuthzMatrix(*matrixPath)
+	if err != nil {
+		fail(err)
+	}
+	client := &http.Client{Timeout: 20 * time.Second}
+	findings, err := dast.RunAuthz(context.Background(), client, m)
+	if err != nil {
+		fail(err)
+	}
+	findings = dast.Dedup(findings)
+	blocking := policy.Blocking(findings, *block)
+	for _, f := range findings {
+		mark := "warn "
+		if policy.Rank(f.Severity) >= policy.Rank(*block) {
+			mark = "BLOCK"
+		}
+		fmt.Printf("[%s] %s %s — %s\n", mark, f.Severity, f.File, f.Message)
+	}
+	if err := os.MkdirAll(filepath.Dir(*out), 0o755); err != nil {
+		fail(err)
+	}
+	b, _ := json.MarshalIndent(findings, "", "  ")
+	if err := os.WriteFile(*out, append(b, '\n'), 0o644); err != nil {
+		fail(err)
+	}
+	if *findingsOut != "" {
+		if err := dast.AppendFindings(*findingsOut, findings); err != nil {
+			fail(err)
+		}
+	}
+	if *sarifOut != "" {
+		if err := writeSARIF(*sarifOut, findings); err != nil {
+			fail(err)
+		}
+	}
+	fmt.Fprintf(os.Stderr, "итог authz: %d отклонений, %d блокирующих, отчёт: %s\n", len(findings), len(blocking), *out)
+	if len(blocking) > 0 {
+		os.Exit(1)
+	}
 }
