@@ -263,16 +263,7 @@ func (s *Server) handleRunPage(w http.ResponseWriter, r *http.Request) {
 		}
 		otherRuns = append(otherRuns, summarize(o, map[string]Project{project.ID: project}))
 	}
-	findings := append([]sarif.Finding(nil), run.Findings...)
-	sort.SliceStable(findings, func(i, j int) bool {
-		if rank(findings[i].Severity) != rank(findings[j].Severity) {
-			return rank(findings[i].Severity) > rank(findings[j].Severity)
-		}
-		if findings[i].File != findings[j].File {
-			return findings[i].File < findings[j].File
-		}
-		return findings[i].Line < findings[j].Line
-	})
+	findings := sortedFindings(run.Findings)
 	s.render(w, "run", map[string]any{
 		"Title":     project.Name + " · " + run.Meta.ID,
 		"User":      u,
@@ -483,6 +474,20 @@ func (s *Server) handleDASTIngest(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"project": project.ID, "findings": len(rep.Findings)})
 }
 
+func sortedFindings(in []sarif.Finding) []sarif.Finding {
+	findings := append([]sarif.Finding(nil), in...)
+	sort.SliceStable(findings, func(i, j int) bool {
+		if rank(findings[i].Severity) != rank(findings[j].Severity) {
+			return rank(findings[i].Severity) > rank(findings[j].Severity)
+		}
+		if findings[i].File != findings[j].File {
+			return findings[i].File < findings[j].File
+		}
+		return findings[i].Line < findings[j].Line
+	})
+	return findings
+}
+
 func (s *Server) handleProjectPage(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.requireUser(w, r)
 	if !ok {
@@ -500,21 +505,35 @@ func (s *Server) handleProjectPage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	runs, _ := s.store.ListRuns([]string{project.ID}, 10)
-	sums := make([]summary, 0, len(runs))
+	projectRuns, _ := s.store.ListRuns([]string{project.ID}, 10)
+	sums := make([]summary, 0, len(projectRuns))
 	byID := map[string]Project{project.ID: *project}
-	for _, run := range runs {
+	for _, run := range projectRuns {
 		sums = append(sums, summarize(run, byID))
 	}
 	sca, hasSCA := s.store.SCA(project.ID)
 	scaStats := sca.Stats()
 	scaStats.ProjectID, scaStats.Project = project.ID, project.Name
 	dast, hasDAST := s.store.DAST(project.ID)
+	var latest *runs.Run
+	var latestFindings []sarif.Finding
+	latestMore := false
+	if len(projectRuns) > 0 {
+		if full, err := s.store.GetRun(project.ID, projectRuns[0].Meta.ID); err == nil {
+			latest = &full
+			latestFindings = sortedFindings(full.Findings)
+			if len(latestFindings) > 20 {
+				latestFindings = latestFindings[:20]
+				latestMore = true
+			}
+		}
+	}
 	s.render(w, "project", map[string]any{
 		"Title": project.Name, "User": u, "IsAdmin": u.Role == "admin",
 		"Project": project, "Runs": sums,
 		"HasSCA": hasSCA, "SCA": sca, "SCAStats": scaStats, "SCARows": scaRows(sca),
 		"HasDAST": hasDAST, "DAST": dast, "DASTStats": dast.Stats(),
+		"Latest": latest, "LatestFindings": latestFindings, "LatestMore": latestMore,
 	})
 }
 
