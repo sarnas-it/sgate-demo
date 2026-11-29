@@ -29,6 +29,20 @@ type Finding struct {
 	Description string `json:"description,omitempty"`
 	// Marking — категория разметки по 5.5: true, false, accepted.
 	Marking string `json:"marking,omitempty"`
+	// Evidence — что отправлено и что получено (DAST). Секреты замаскированы.
+	Evidence *Evidence `json:"evidence,omitempty"`
+}
+
+// Evidence — запрос и ответ, на которых получена DAST-находка. Это
+// доказательство: без него «роль получила 200» нечем проверить.
+type Evidence struct {
+	Method          string            `json:"method,omitempty"`
+	URL             string            `json:"url,omitempty"`
+	RequestHeaders  map[string]string `json:"request_headers,omitempty"`
+	RequestBody     string            `json:"request_body,omitempty"`
+	Status          int               `json:"status,omitempty"`
+	ResponseHeaders map[string]string `json:"response_headers,omitempty"`
+	ResponseBody    string            `json:"response_body,omitempty"`
 }
 
 type report struct {

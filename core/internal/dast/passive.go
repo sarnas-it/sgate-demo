@@ -31,9 +31,16 @@ func PassiveScan(ctx context.Context, client *http.Client, scope *Scope) ([]sari
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 
+	evidence := &sarif.Evidence{
+		Method:          http.MethodGet,
+		URL:             scope.Target,
+		Status:          resp.StatusCode,
+		ResponseHeaders: responseHeaders(resp.Header),
+	}
+
 	var out []sarif.Finding
 	add := func(rule, sev, msg string) {
-		f := sarif.Finding{Analyzer: "passive-wstg", RuleID: rule, Severity: sev, Message: msg, File: scope.Target, Line: 1}
+		f := sarif.Finding{Analyzer: "passive-wstg", RuleID: rule, Severity: sev, Message: msg, File: scope.Target, Line: 1, Evidence: evidence}
 		sum := sha1.Sum([]byte(rule + "|" + scope.Target + "|" + msg))
 		f.Fingerprint = hex.EncodeToString(sum[:])
 		out = append(out, f)

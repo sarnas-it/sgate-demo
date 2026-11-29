@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"io"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -58,6 +59,7 @@ func NewServer(store *FileStore, base string) (*Server, error) {
 		"analyzerName":  AnalyzerName,
 		"analyzerAbout": AnalyzerAbout,
 		"base":          func(p string) string { return filepath.Base(p) },
+		"endpoint":      endpoint,
 		"codeURL":       codeURL,
 		"why":           func(f sarif.Finding) string { w, _ := Explain(f); return w },
 		"fix":           func(f sarif.Finding) string { _, x := Explain(f); return x },
@@ -699,6 +701,26 @@ func summarize(run runs.Run, byID map[string]Project) summary {
 		}
 	}
 	return s
+}
+
+// endpoint показывает метод и путь запроса: для DAST нет «файла:строки»,
+// а «2:1» из URL читается как номер строки и сбивает с толку.
+func endpoint(e *sarif.Evidence) string {
+	if e == nil {
+		return ""
+	}
+	u, err := url.Parse(e.URL)
+	if err != nil {
+		return e.URL
+	}
+	p := u.Path
+	if u.RawQuery != "" {
+		p += "?" + u.RawQuery
+	}
+	if e.Method == "" {
+		return p
+	}
+	return e.Method + " " + p
 }
 
 func displayRepo(repo string) string {
