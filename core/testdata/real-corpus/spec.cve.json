@@ -15,7 +15,8 @@
           "cwe": "CWE-89",
           "note": "GHSA-xgjr-7j9q-2h4r: EXPLAIN строится конкатенацией с пользовательским query в validateQueryTables; исправлено в c0a6525009a65265230185f16e8674dcc83aa024"
         }
-      ]
+      ],
+      "markings": "markings/listmonk.json"
     },
     {
       "name": "olivetin",
@@ -31,7 +32,8 @@
           "cwe": "CWE-78",
           "note": "GHSA-vc6p-m6vx-6cwq: finalParsedCommand собирается из shellAfterCompleted с неэкранированными output/exitCode и уходит в sh -c; исправлено в e5d29b68da66fd7f99072d6afd336dee2c28876c"
         }
-      ]
+      ],
+      "markings": "markings/olivetin.json"
     }
   ]
 }
