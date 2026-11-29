@@ -268,7 +268,7 @@ func TestRunPageHumanReadable(t *testing.T) {
 	for _, want := range []string{
 		"Импортирован модуль subprocess", "Bandit · Python", "<th>Проблема</th>", "<th>Источник</th>",
 		"https://github.com/sarnas-it/sgate-demo/blob/25a69d88a7bf0123456789abcdef0123456789ab/scripts/tool.py#L10",
-		"Почему:", "Что делать:", "По анализаторам", "статический анализатор Python",
+		"Почему:", "Что делать:", "Проверяли:", "Bandit · Python",
 	} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("карточка не содержит %q", want)
