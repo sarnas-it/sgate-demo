@@ -205,6 +205,7 @@ func RunAuthz(ctx context.Context, client *http.Client, m *AuthzMatrix) ([]sarif
 			},
 		})
 	}
+	Annotate(out)
 	return out, nil
 }
 

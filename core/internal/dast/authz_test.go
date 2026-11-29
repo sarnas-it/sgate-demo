@@ -87,6 +87,11 @@ func TestAuthzMatrixDetectsDeviation(t *testing.T) {
 			redirect = true
 		}
 	}
+	for i := range findings {
+		if findings[i].Refs == nil || !contains(findings[i].Refs.WSTG, "WSTG-ATHZ-04") {
+			t.Errorf("у находки нет привязки к WSTG-ATHZ-04: %+v", findings[i].Refs)
+		}
+	}
 	if !idor || !redirect {
 		t.Errorf("ожидались отклонения 200 и 302, получено: %+v", findings)
 	}
