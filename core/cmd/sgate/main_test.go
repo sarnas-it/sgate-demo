@@ -78,3 +78,35 @@ func TestCacheKeyStable(t *testing.T) {
 		t.Fatal("cache key must depend on commit")
 	}
 }
+
+// Грязное дерево (например, отчёт, записанный в рабочую копию) не должно
+// скрывать ревизию: без неё в кабинете нет ссылок на код.
+func TestRepoCommitDirtyTree(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q")
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("commit", "-q", "-m", "init")
+	if err := os.WriteFile(filepath.Join(dir, "untracked.sarif"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	commit, clean := repoCommit(dir)
+	if commit == "" {
+		t.Fatal("ревизия потеряна из-за грязного дерева")
+	}
+	if clean {
+		t.Fatal("грязное дерево должно выключать кэш")
+	}
+}

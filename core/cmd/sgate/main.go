@@ -100,16 +100,15 @@ func isExcluded(file string, patterns []string) bool {
 	return false
 }
 
-func repoCommit(repo string) (string, bool) {
+// repoCommit возвращает ревизию и признак чистого дерева. Ревизия и чистота
+// независимы: грязное дерево выключает кэш, но не отменяет ссылки на код.
+func repoCommit(repo string) (commit string, clean bool) {
 	out, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
 	if err != nil {
 		return "", false
 	}
 	status, err := exec.Command("git", "-C", repo, "status", "--porcelain").Output()
-	if err != nil || len(strings.TrimSpace(string(status))) > 0 {
-		return "", false
-	}
-	return strings.TrimSpace(string(out)), true
+	return strings.TrimSpace(string(out)), err == nil && len(strings.TrimSpace(string(status))) == 0
 }
 
 func cacheKey(spec config.Analyzer, commit string) string {
