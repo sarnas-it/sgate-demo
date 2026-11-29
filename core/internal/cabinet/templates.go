@@ -118,7 +118,7 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <div class="legend">Результаты проверки репозитория. «Уровень» — насколько опасно; «Проблема» — что нашёл анализатор; «Где» — место в коде; «Источник» — чем найдено.</div>
 <div class="muted">
 запуск <code>{{.Run.Meta.ID}}</code>
-{{if .Run.Meta.Commit}} · ревизия <code>{{short .Run.Meta.Commit 12}}</code>{{end}}
+{{if .Run.Meta.Commit}} · ревизия <code>{{short .Run.Meta.Commit 12}}</code>{{else}} · <span class="failed">ревизия не записана: ссылки на код недоступны</span>{{end}}
 {{if .Run.Meta.Config}} · конфиг <code>{{.Run.Meta.Config}}</code>{{end}}
  · {{date .Run.Meta.Started}}
 </div>
