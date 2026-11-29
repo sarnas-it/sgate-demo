@@ -442,7 +442,7 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 {{if .WGTCoverage}}
 <div class="card">
 <h2>Покрытие OWASP WSTG</h2>
-<div class="legend">Чек-лист пентестера: что проверено автоматически, где есть находки и что осталось руками.</div>
+<div class="legend">Чек-лист пентестера: что проверено автоматически, где есть находки и что осталось руками. <a href="{{url "/projects/"}}{{.Project.ID}}/checklist.md">скачать чек-лист (.md)</a></div>
 <table>
 <thead><tr><th>Пункт WSTG</th><th>Статус</th><th>Ограничение</th></tr></thead>
 <tbody>
