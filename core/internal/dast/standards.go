@@ -129,6 +129,37 @@ var ruleStandards = map[string]sarif.Refs{
 	},
 }
 
+// wstgURLs — ссылки на пункты WSTG v4.2 (пути сверены с деревом
+// OWASP/wstg тега v4.2). Нужны для helpUri в SARIF и для читаемости.
+var wstgURLs = map[string]string{
+	"WSTG-INFO-02": "01-Information_Gathering/02-Fingerprint_Web_Server",
+	"WSTG-CONF-02": "02-Configuration_and_Deployment_Management_Testing/02-Test_Application_Platform_Configuration",
+	"WSTG-CONF-04": "02-Configuration_and_Deployment_Management_Testing/04-Review_Old_Backup_and_Unreferenced_Files_for_Sensitive_Information",
+	"WSTG-CONF-05": "02-Configuration_and_Deployment_Management_Testing/05-Enumerate_Infrastructure_and_Application_Admin_Interfaces",
+	"WSTG-CONF-07": "02-Configuration_and_Deployment_Management_Testing/07-Test_HTTP_Strict_Transport_Security",
+	"WSTG-ATHN-03": "04-Authentication_Testing/03-Testing_for_Weak_Lock_Out_Mechanism",
+	"WSTG-ATHN-07": "04-Authentication_Testing/07-Testing_for_Weak_Password_Policy",
+	"WSTG-ATHZ-02": "05-Authorization_Testing/02-Testing_for_Bypassing_Authorization_Schema",
+	"WSTG-ATHZ-03": "05-Authorization_Testing/03-Testing_for_Privilege_Escalation",
+	"WSTG-ATHZ-04": "05-Authorization_Testing/04-Testing_for_Insecure_Direct_Object_References",
+	"WSTG-SESS-02": "06-Session_Management_Testing/02-Testing_for_Cookies_Attributes",
+	"WSTG-INPV-01": "07-Input_Validation_Testing/01-Testing_for_Reflected_Cross_Site_Scripting",
+	"WSTG-ERRH-01": "08-Testing_for_Error_Handling/01-Testing_For_Improper_Error_Handling",
+	"WSTG-BUSL-01": "10-Business_Logic_Testing/01-Test_Business_Logic_Data_Validation",
+	"WSTG-CLNT-01": "11-Client-side_Testing/01-Testing_for_DOM-based_Cross_Site_Scripting",
+	"WSTG-APIT-01": "12-API_Testing/01-Testing_GraphQL",
+}
+
+const wstgBase = "https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/"
+
+// WSTGURL возвращает ссылку на пункт WSTG или пустую строку.
+func WSTGURL(id string) string {
+	if p, ok := wstgURLs[id]; ok {
+		return wstgBase + p + "/"
+	}
+	return ""
+}
+
 // StandardsFor возвращает привязку правила к стандартам.
 func StandardsFor(rule string) sarif.Refs {
 	return ruleStandards[rule]
@@ -138,10 +169,20 @@ func StandardsFor(rule string) sarif.Refs {
 func Annotate(findings []sarif.Finding) {
 	for i := range findings {
 		if findings[i].Refs != nil {
+			// Привязка уже есть (например, пришла из JSON сканера), но
+			// ссылку могли не заполнить — дополняем, не трогая остальное.
+			if findings[i].Refs.HelpURI == "" && len(findings[i].Refs.WSTG) > 0 {
+				r := *findings[i].Refs
+				r.HelpURI = WSTGURL(r.WSTG[0])
+				findings[i].Refs = &r
+			}
 			continue
 		}
 		if refs := StandardsFor(findings[i].RuleID); !refs.Empty() {
 			r := refs
+			if len(r.WSTG) > 0 {
+				r.HelpURI = WSTGURL(r.WSTG[0])
+			}
 			findings[i].Refs = &r
 		}
 	}
@@ -276,6 +317,9 @@ func Checklist(findings []sarif.Finding, scanners []string) []ChecklistItem {
 	}
 	return items
 }
+
+// Reason — колонка «ограничение» в шаблонах кабинета.
+func (it ChecklistItem) Reason() string { return it.Note }
 
 // ChecklistSummary считает итог по статусам.
 func ChecklistSummary(items []ChecklistItem) (checked, partial, missing int) {

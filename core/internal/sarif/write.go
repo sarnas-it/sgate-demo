@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 )
 
 type logFile struct {
@@ -31,6 +32,7 @@ type logRule struct {
 	ID                   string               `json:"id"`
 	ShortDescription     logText              `json:"shortDescription"`
 	DefaultConfiguration defaultConfiguration `json:"defaultConfiguration"`
+	HelpURI              string               `json:"helpUri,omitempty"`
 	Properties           map[string]any       `json:"properties,omitempty"`
 }
 
@@ -89,7 +91,7 @@ func Write(w io.Writer, findings []Finding, toolName string) error {
 				ShortDescription:     logText{Text: f.Message},
 				DefaultConfiguration: defaultConfiguration{Level: sarifLevel(f.Severity)},
 			}
-			if f.Description != "" || f.GOSTType != "" || f.CWE != "" {
+			if f.Description != "" || f.GOSTType != "" || f.CWE != "" || f.Refs != nil {
 				r.Properties = map[string]any{}
 				if f.Description != "" {
 					r.Properties["description"] = f.Description
@@ -99,6 +101,12 @@ func Write(w io.Writer, findings []Finding, toolName string) error {
 				}
 				if f.CWE != "" {
 					r.Properties["cwe"] = f.CWE
+				}
+				if tags := refTags(f.Refs); len(tags) > 0 {
+					r.Properties["tags"] = tags
+				}
+				if f.Refs != nil && f.Refs.HelpURI != "" {
+					r.HelpURI = f.Refs.HelpURI
 				}
 			}
 			rules = append(rules, r)
@@ -119,7 +127,7 @@ func Write(w io.Writer, findings []Finding, toolName string) error {
 			res.PartialFingerprints = map[string]string{"sgate/v1": f.Fingerprint}
 		}
 		// 8.5: результат должен содержать тип ошибки и её описание.
-		if f.GOSTType != "" || f.Description != "" || f.CWE != "" {
+		if f.GOSTType != "" || f.Description != "" || f.CWE != "" || f.Refs != nil {
 			res.Properties = map[string]any{}
 			if f.GOSTType != "" {
 				res.Properties["gost_type"] = f.GOSTType
@@ -129,6 +137,20 @@ func Write(w io.Writer, findings []Finding, toolName string) error {
 			}
 			if f.CWE != "" {
 				res.Properties["cwe"] = f.CWE
+			}
+			if f.Refs != nil {
+				if len(f.Refs.WSTG) > 0 {
+					res.Properties["wstg"] = f.Refs.WSTG
+				}
+				if len(f.Refs.ASVS) > 0 {
+					res.Properties["asvs"] = f.Refs.ASVS
+				}
+				if len(f.Refs.Top10) > 0 {
+					res.Properties["top10"] = f.Refs.Top10
+				}
+				if len(f.Refs.CWE) > 0 {
+					res.Properties["cwe_refs"] = f.Refs.CWE
+				}
 			}
 		}
 		if f.Baseline {
@@ -159,6 +181,31 @@ func Write(w io.Writer, findings []Finding, toolName string) error {
 		return fmt.Errorf("write sarif: %w", err)
 	}
 	return nil
+}
+
+// refTags — теги для GitHub code scanning: по ним находка попадает в
+// фильтры CWE, OWASP Top 10, WSTG и ASVS.
+func refTags(r *Refs) []string {
+	if r == nil {
+		return nil
+	}
+	tags := make([]string, 0, len(r.CWE)+len(r.Top10)+len(r.WSTG)+len(r.ASVS))
+	for _, cwe := range r.CWE {
+		tags = append(tags, "external/cwe/"+strings.ToLower(cwe))
+	}
+	for _, top := range r.Top10 {
+		if i := strings.IndexByte(top, ':'); i > 0 {
+			top = top[:i]
+		}
+		tags = append(tags, "owasp-top10-2021/"+top)
+	}
+	for _, w := range r.WSTG {
+		tags = append(tags, "wstg/"+strings.TrimPrefix(w, "WSTG-"))
+	}
+	for _, a := range r.ASVS {
+		tags = append(tags, "asvs/"+a)
+	}
+	return tags
 }
 
 func sarifLevel(severity string) string {

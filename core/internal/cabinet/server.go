@@ -540,7 +540,7 @@ func (s *Server) handleProjectPage(w http.ResponseWriter, r *http.Request) {
 		"Project": project, "Runs": sums,
 		"HasSCA": hasSCA, "SCA": sca, "SCAStats": scaStats, "SCARows": scaRows(sca),
 		"HasDAST": hasDAST, "DAST": dastRep, "DASTStats": dastRep.Stats(),
-		"WGTCoverage": dast.Coverage(dastRep.Scanners),
+		"WGTCoverage": dast.Checklist(dastRep.Findings, dastRep.Scanners),
 		"Latest":      latest, "LatestFindings": latestFindings, "LatestMore": latestMore,
 	})
 }

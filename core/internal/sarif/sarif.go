@@ -37,10 +37,11 @@ type Finding struct {
 
 // Refs — номера пунктов стандартов, к которым относится находка.
 type Refs struct {
-	WSTG  []string `json:"wstg,omitempty"`
-	ASVS  []string `json:"asvs,omitempty"`
-	CWE   []string `json:"cwe,omitempty"`
-	Top10 []string `json:"top10,omitempty"`
+	WSTG    []string `json:"wstg,omitempty"`
+	ASVS    []string `json:"asvs,omitempty"`
+	CWE     []string `json:"cwe,omitempty"`
+	Top10   []string `json:"top10,omitempty"`
+	HelpURI string   `json:"help_uri,omitempty"`
 }
 
 // Empty — привязки нет.
