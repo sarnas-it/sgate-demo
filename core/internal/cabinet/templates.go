@@ -448,7 +448,7 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <tbody>
 {{range .WGTCoverage}}
 <tr>
-<td>{{.Title}}</td>
+<td>{{.ID}} — {{.Title}}</td>
 <td><span class="chip {{statusClass .Status}}">{{.Status}}</span></td>
 <td class="muted">{{.Reason}}</td>
 </tr>

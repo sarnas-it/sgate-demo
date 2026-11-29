@@ -126,3 +126,28 @@ func contains(list []string, want string) bool {
 	}
 	return false
 }
+
+func TestStandardsHelpURI(t *testing.T) {
+	findings := []sarif.Finding{{RuleID: "authz-matrix", Analyzer: "authz"}}
+	Annotate(findings)
+	uri := findings[0].Refs.HelpURI
+	if !strings.HasSuffix(uri, "05-Authorization_Testing/04-Testing_for_Insecure_Direct_Object_References/") {
+		t.Errorf("helpUri неверен: %q", uri)
+	}
+	// Уже сохранённая привязка без ссылки дополняется, а не игнорируется.
+	stale := []sarif.Finding{{RuleID: "authz-matrix", Refs: &sarif.Refs{WSTG: []string{"WSTG-ATHZ-04"}}}}
+	Annotate(stale)
+	if stale[0].Refs.HelpURI == "" {
+		t.Error("helpUri не дополнен у существующей привязки")
+	}
+	if got := WSTGURL("WSTG-NOPE-99"); got != "" {
+		t.Errorf("неизвестный пункт не должен давать ссылку: %q", got)
+	}
+	for rule := range ruleStandards {
+		for _, id := range StandardsFor(rule).WSTG {
+			if WSTGURL(id) == "" {
+				t.Errorf("%s: нет ссылки для %s", rule, id)
+			}
+		}
+	}
+}

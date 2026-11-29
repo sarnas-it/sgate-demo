@@ -58,8 +58,8 @@ func WriteMarkdown(w io.Writer, r Report) error {
 	}
 	fmt.Fprintf(w, "## Покрытие OWASP WSTG\n\n")
 	fmt.Fprintf(w, "| Категория | Статус | Что проверено / чего не хватает |\n|---|---|---|\n")
-	for _, c := range Coverage(r.Scanners) {
-		fmt.Fprintf(w, "| %s | %s | %s |\n", c.Title, c.Status, c.Reason)
+	for _, c := range CoverageWithFindings(r.Findings, r.Scanners) {
+		fmt.Fprintf(w, "| %s | %s | %s |\n", md(c.Title), c.Status, md(c.Reason))
 	}
 	fmt.Fprintf(w, "\n## Ограничения\n\n")
 	fmt.Fprintf(w, "- активные проверки только на стенде/по согласованному scope;\n")
@@ -76,9 +76,15 @@ type WSTGStatus struct {
 	Reason string
 }
 
-// Coverage — честная карта: что даёт текущий набор сканеров, а что нет.
+// Coverage — покрытие по списку сканеров, без учёта находок.
 func Coverage(scanners []string) []WSTGStatus {
-	items := Checklist(nil, scanners)
+	return CoverageWithFindings(nil, scanners)
+}
+
+// CoverageWithFindings — покрытие с находками: пункт со находками получает
+// статус «находки», а не «проверено».
+func CoverageWithFindings(findings []sarif.Finding, scanners []string) []WSTGStatus {
+	items := Checklist(findings, scanners)
 	out := make([]WSTGStatus, 0, len(items))
 	for _, it := range items {
 		out = append(out, WSTGStatus{

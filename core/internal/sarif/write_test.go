@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -32,5 +33,33 @@ func TestWriteRoundTrip(t *testing.T) {
 	}
 	if got[1].Severity != "medium" || got[1].Line != 5 {
 		t.Errorf("second = %+v", got[1])
+	}
+}
+
+// DAST-находка уходит в GitHub Security с тегами стандартов и ссылкой на
+// пункт WSTG: по тегам работают фильтры CWE/Top10 в code scanning.
+func TestWriteStandardsTags(t *testing.T) {
+	findings := []Finding{{
+		Analyzer: "authz", RuleID: "authz-matrix", Severity: "high",
+		Message: "IDOR", File: "http://demo/api/projects/2", Line: 1,
+		Refs: &Refs{
+			WSTG: []string{"WSTG-ATHZ-04"}, ASVS: []string{"V8.2.2"},
+			CWE: []string{"CWE-639"}, Top10: []string{"A01:2021"},
+			HelpURI: "https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/04-Testing_for_Insecure_Direct_Object_References/",
+		},
+	}}
+	var buf bytes.Buffer
+	if err := Write(&buf, findings, "SGATE-DAST"); err != nil {
+		t.Fatal(err)
+	}
+	raw := buf.String()
+	for _, want := range []string{
+		`"helpUri"`, "05-Authorization_Testing/04-Testing_for_Insecure_Direct_Object_References",
+		`"external/cwe/cwe-639"`, `"owasp-top10-2021/A01"`, `"wstg/ATHZ-04"`, `"asvs/V8.2.2"`,
+		`"wstg"`, `"top10"`,
+	} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("в SARIF нет %q:\n%s", want, raw)
+		}
 	}
 }
