@@ -52,7 +52,8 @@ func NewServer(store *FileStore, base string) (*Server, error) {
 			}
 			return s[:n] + "…"
 		},
-		"url": func(path string) string { return base + path },
+		"url":      func(path string) string { return base + path },
+		"describe": Describe,
 		"hasProject": func(list []string, id string) bool {
 			for _, v := range list {
 				if v == id {
@@ -388,9 +389,6 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&run); err != nil {
 		http.Error(w, "bad json: "+err.Error(), http.StatusBadRequest)
 		return
-	}
-	if strings.TrimSpace(run.Meta.Repo) == "" {
-		run.Meta.Repo = project.Repo
 	}
 	saved, err := s.store.SaveRun(project.ID, run)
 	if err != nil {

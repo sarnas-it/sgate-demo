@@ -40,6 +40,8 @@ a:hover{text-decoration:underline}
 code{font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;background:#f1f5f9;padding:1px 4px;border-radius:4px}
 .empty{color:var(--muted);padding:24px;text-align:center}
 .failed{color:#b91c1c;font-size:12px}
+details.orig{margin-top:4px;font-size:12px}
+details.orig summary{cursor:pointer;color:var(--muted)}
 form.stack{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin:10px 0}
 label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
 input,select{padding:7px 9px;border:1px solid #cbd5e1;border-radius:7px;font:inherit;min-width:180px}
@@ -138,7 +140,7 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <td><span class="chip {{sevClass .Severity}}">{{sevLabel .Severity}}</span></td>
 <td><code>{{.Analyzer}}/{{.RuleID}}</code>{{if .GOSTType}}<div class="muted">ГОСТ {{.GOSTType}}</div>{{end}}</td>
 <td><code>{{.File}}:{{.Line}}</code></td>
-<td>{{.Message}}</td>
+<td>{{describe .}}{{if .Message}}<details class="orig"><summary>детали</summary><div class="muted">{{.Message}}</div></details>{{end}}</td>
 </tr>
 {{end}}
 </tbody></table>
