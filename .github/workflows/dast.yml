@@ -80,3 +80,80 @@ jobs:
       - name: Stop stand
         if: always()
         run: docker rm -f sgate-dast-stand || true
+
+  # Сканеры SGATE на демонстрационном стенде: passive, матрица ролей,
+  # незакрытые ручки, перебор пароля. Так в code scanning видны и наши
+  # правила — с тегами WSTG/ASVS/CWE и ссылками на пункты WSTG.
+  sgate-dast:
+    name: dast (SGATE scanners, demoapp)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+
+      # Стенд и сканеры в одном шаге: фоновый процесс не переживает
+      # границу шагов на runner'е.
+      - name: Run SGATE DAST scanners against demoapp
+        run: |
+          set -euo pipefail
+          cd dast/demoapp
+          go build -o "$RUNNER_TEMP/demoapp" .
+          DEMO_VULNS=all DEMO_GROUND_TRUTH="$RUNNER_TEMP/gt.json" \
+            LISTEN_ADDR=:18090 "$RUNNER_TEMP/demoapp" >"$RUNNER_TEMP/demoapp.log" 2>&1 &
+          app=$!
+          trap 'kill $app 2>/dev/null || true' EXIT
+          for _ in $(seq 1 50); do
+            if curl -fsS -o /dev/null http://127.0.0.1:18090/health; then break; fi
+            sleep 0.2
+          done
+          curl -fsS -o /dev/null http://127.0.0.1:18090/health || { cat "$RUNNER_TEMP/demoapp.log" >&2; exit 1; }
+
+          token() {
+            curl -s -X POST http://127.0.0.1:18090/login -H 'Content-Type: application/json' \
+              -d "{\"username\":\"$1\",\"password\":\"$2\"}" |
+              python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])'
+          }
+          export DEMO_TOKEN_ALICE="$(token alice alice-pass)"
+          export DEMO_TOKEN_BOB="$(token bob bob-pass)"
+
+          cd ../..
+          mkdir -p dast/out
+          cd core
+          go build -o "$RUNNER_TEMP/sgatedast" ./cmd/sgatedast
+          S="$RUNNER_TEMP/sgatedast"
+          D=../dast/demoapp
+          "$S" passive -scope "$D/scope.yaml" -out ../dast/out/passive.json
+          "$S" authz -matrix "$D/authz.yaml" -out ../dast/out/authz.json || true
+          DAST_CONFIRM=1 "$S" anon -config "$D/anon.yaml" -out ../dast/out/anon.json || true
+          DAST_CONFIRM=1 "$S" brute -config "$D/brute.yaml" -out ../dast/out/brute.json || true
+          python3 - <<'PY'
+          import json
+          findings = []
+          for name in ("passive", "authz", "anon", "brute"):
+              try:
+                  findings += json.load(open(f"../dast/out/{name}.json")) or []
+              except FileNotFoundError:
+                  pass
+          with open("../dast/out/findings.jsonl", "w", encoding="utf-8") as fh:
+              for f in findings:
+                  fh.write(json.dumps(f, ensure_ascii=False) + "\n")
+          print(f"находок: {len(findings)}")
+          PY
+          "$S" report -findings ../dast/out/findings.jsonl -out ../dast/out \
+            -target http://127.0.0.1:18090 \
+            -scanners passive-wstg,authz,anon-access,brute-force \
+            -sarif-out ../dast/out/demoapp.sarif || true
+
+      - name: Upload SGATE DAST SARIF to code scanning
+        if: always() && hashFiles('dast/out/demoapp.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: dast/out/demoapp.sarif
+          category: sgate-dast-demo
