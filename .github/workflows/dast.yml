@@ -51,7 +51,9 @@ jobs:
             -out ../dast/out -findings-out ../dast/out/findings.jsonl -confirm
           go run ./cmd/sgatedast report \
             -findings ../dast/out/findings.jsonl -out ../dast/out \
-            -target http://127.0.0.1:3000 -policy ../dast/policy.yaml
+            -target http://127.0.0.1:3000 -policy ../dast/policy.yaml \
+            -scanners passive,zap-baseline \
+            -json-out ../dast/out/cabinet.json
 
       - name: Upload DAST SARIF artifact
         if: always() && hashFiles('dast/out/report.sarif') != ''
@@ -59,6 +61,13 @@ jobs:
         with:
           name: dast-sarif
           path: dast/out/report.sarif
+
+      - name: Upload DAST to SGATE cabinet
+        if: always() && hashFiles('dast/out/cabinet.json') != ''
+        env:
+          CABINET_URL: ${{ secrets.SGATE_CABINET_URL }}
+          CABINET_TOKEN: ${{ secrets.SGATE_CABINET_TOKEN }}
+        run: bash scripts/cabinet-upload.sh dast dast/out/cabinet.json
 
       - name: Stop stand
         if: always()

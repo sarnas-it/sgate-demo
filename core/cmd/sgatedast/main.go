@@ -281,6 +281,7 @@ func runReport(args []string) {
 	extraScanners := fs.String("scanners", "", "дополнительные сканеры через запятую (например, authz при 0 находок)")
 	block := fs.String("block", "high", "порог, если нет policy")
 	sarifOut := fs.String("sarif-out", "", "SARIF-отчёт")
+	jsonOut := fs.String("json-out", "", "JSON для кабинета (scanners + findings)")
 	fs.Parse(args)
 	if *findingsPath == "" {
 		fail(fmt.Errorf("нужен -findings"))
@@ -341,6 +342,20 @@ func runReport(args []string) {
 	}
 	if err := writeSARIF(*sarifOut, findings); err != nil {
 		fail(err)
+	}
+	if *jsonOut != "" {
+		payload := struct {
+			Scanners []string        `json:"scanners"`
+			Findings []sarif.Finding `json:"findings"`
+		}{Scanners: scanners, Findings: findings}
+		if payload.Findings == nil {
+			payload.Findings = []sarif.Finding{}
+		}
+		b, _ := json.MarshalIndent(payload, "", "  ")
+		if err := os.WriteFile(*jsonOut, append(b, '\n'), 0o644); err != nil {
+			fail(err)
+		}
+		fmt.Fprintf(os.Stderr, "JSON кабинета: %s\n", *jsonOut)
 	}
 	fmt.Fprintf(os.Stderr, "сводный отчёт: %s\nSARIF: %s\nитог: %d находок, %d блокирующих, %d исключений\n",
 		reportPath, *sarifOut, len(findings), len(blocking), excepted)

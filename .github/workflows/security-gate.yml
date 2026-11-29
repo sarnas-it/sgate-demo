@@ -93,6 +93,15 @@ jobs:
           raise SystemExit(1 if blocking else 0)
           PY
 
+      # Отчёт зависимостей уходит в кабинет даже при блокировке: гейт и
+      # публикация — разные вещи.
+      - name: Upload dependencies to SGATE cabinet
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          CABINET_URL: ${{ secrets.SGATE_CABINET_URL }}
+          CABINET_TOKEN: ${{ secrets.SGATE_CABINET_TOKEN }}
+        run: bash scripts/cabinet-upload.sh sca "$RUNNER_TEMP/sca.json"
+
   # Слой 3: SAST для любых языков через платформу анализаторов SGATE.
   # Semgrep, gosec, Bandit и следующие адаптеры — записи в core/analyzers.yaml.
   sast:
@@ -116,7 +125,8 @@ jobs:
           cd core
           go run ./cmd/sgate --repo .. --config analyzers.yaml \
             --base "$BASE" --head "${{ github.sha }}" \
-            --format sarif --block high > "$GITHUB_WORKSPACE/sgate.sarif"
+            --format sarif --block high \
+            --record "$RUNNER_TEMP/runs" > "$GITHUB_WORKSPACE/sgate.sarif"
 
       - name: Upload SGATE SARIF
         if: always()
@@ -124,3 +134,12 @@ jobs:
         with:
           sarif_file: sgate.sarif
           category: sgate
+
+      # Кабинет SGATE: свой проект, свои запуски. Секреты есть только у
+      # push в main, поэтому PR ничего не публикует.
+      - name: Upload run to SGATE cabinet
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          CABINET_URL: ${{ secrets.SGATE_CABINET_URL }}
+          CABINET_TOKEN: ${{ secrets.SGATE_CABINET_TOKEN }}
+        run: bash scripts/cabinet-upload.sh run "$RUNNER_TEMP/runs"
