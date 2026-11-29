@@ -94,9 +94,17 @@ func Load(path string) (*Scope, error) {
 	if err := yaml.Unmarshal(raw, &s); err != nil {
 		return nil, fmt.Errorf("parse scope: %w", err)
 	}
+	if err := s.normalize(); err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+// normalize проверяет target и подставляет умолчания.
+func (s *Scope) normalize() error {
 	u, err := url.Parse(s.Target)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("scope.target must be http(s) URL")
+		return fmt.Errorf("scope.target must be http(s) URL")
 	}
 	if len(s.AllowedHosts) == 0 {
 		s.AllowedHosts = []string{u.Hostname()}
@@ -104,7 +112,7 @@ func Load(path string) (*Scope, error) {
 	if s.MaxRPS <= 0 {
 		s.MaxRPS = 5
 	}
-	return &s, nil
+	return nil
 }
 
 // Allowed проверяет URL по схеме, хосту и исключениям.

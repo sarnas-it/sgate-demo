@@ -343,7 +343,7 @@ func TestProjectPageWithSCAAndDAST(t *testing.T) {
 		t.Fatalf("SCA ingest: %v %v", err, resp.StatusCode)
 	}
 	// DAST
-	dast := []byte(`{"scanners":["passive-wstg","authz"],"findings":[{"analyzer":"authz","rule_id":"authz-matrix","severity":"high","message":"роль user получила 200 на чужой проект","file":"http://demo/api/projects/2","line":1,"evidence":{"method":"GET","url":"http://demo/api/projects/2","request_headers":{"Authorization":"Bear…"},"status":200,"response_headers":{"Content-Type":"application/json"},"response_body":"{\"id\":2,\"name\":\"чужой проект\"}"}}]}`)
+	dast := []byte(`{"scanners":["passive-wstg","authz"],"findings":[{"analyzer":"authz","rule_id":"authz-matrix","severity":"high","message":"роль user получила 200 на чужой проект","file":"http://demo/api/projects/2","line":1,"evidence":{"method":"GET","url":"http://demo/api/projects/2","request_headers":{"Authorization":"Bearer ${DEMO_TOKEN_ALICE}"},"status":200,"response_headers":{"Content-Type":"application/json"},"response_body":"{\"id\":2,\"name\":\"чужой проект\"}"}}]}`)
 	req, _ = http.NewRequest(http.MethodPost, env.ts.URL+"/api/v1/dast", bytes.NewReader(dast))
 	req.Header.Set("Authorization", "Bearer "+env.tokenA)
 	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != http.StatusCreated {
@@ -361,6 +361,7 @@ func TestProjectPageWithSCAAndDAST(t *testing.T) {
 		"Уязвимые зависимости", "next", "16.3.8", "GHSA-x",
 		"DAST", "ATHZ: проверено", "роль user получила 200",
 		"запрос и ответ", "GET /api/projects/2", "получено:", "чужой проект", "Content-Type: application/json",
+		"проверить curl:", "curl -sS -i -X GET", `Bearer ${DEMO_TOKEN_ALICE}`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("страница проекта не содержит %q", want)
@@ -370,5 +371,30 @@ func TestProjectPageWithSCAAndDAST(t *testing.T) {
 	_, runPage := fetch(t, c, env.ts.URL+"/runs/run-a")
 	if !strings.Contains(runPage, "/projects/"+env.pa.ID) {
 		t.Error("карточка запуска не ссылается на страницу проекта")
+	}
+}
+
+// Тестировщик получает готовую команду: URL в кавычках, токен — подстановкой,
+// посторонние «$» остаются литералами.
+func TestCurlCommand(t *testing.T) {
+	e := &sarif.Evidence{
+		Method:         "POST",
+		URL:            "https://demo/api/projects/2?x=1&y=2",
+		RequestHeaders: map[string]string{"Authorization": "Bearer ${TOKEN_ROLE}", "Content-Type": "application/json"},
+		RequestBody:    `{"price":"$5"}`,
+	}
+	got := curlCommand(e)
+	for _, want := range []string{
+		`-X POST "https://demo/api/projects/2?x=1&y=2"`,
+		`-H "Authorization: Bearer ${TOKEN_ROLE}"`,
+		`--data-raw "{\"price\":\"\$5\"}"`,
+		" \\\n  ",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("в команде нет %q:\n%s", want, got)
+		}
+	}
+	if got := curlCommand(nil); got != "" {
+		t.Errorf("без evidence команды быть не должно: %q", got)
 	}
 }

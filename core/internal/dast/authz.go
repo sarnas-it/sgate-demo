@@ -197,7 +197,7 @@ func RunAuthz(ctx context.Context, client *http.Client, m *AuthzMatrix) ([]sarif
 			Evidence: &sarif.Evidence{
 				Method:          method,
 				URL:             rawURL,
-				RequestHeaders:  maskedHeaders(req.Header),
+				RequestHeaders:  maskedHeaders(req.Header, role),
 				RequestBody:     clip(payload, 400),
 				Status:          resp.StatusCode,
 				ResponseHeaders: responseHeaders(resp.Header),
@@ -208,14 +208,26 @@ func RunAuthz(ctx context.Context, client *http.Client, m *AuthzMatrix) ([]sarif
 	return out, nil
 }
 
-// maskedHeaders отдаёт заголовки запроса без секретов: значения токенов,
-// cookie и ключей заменяются на «…». Иначе кабинет хранил бы рабочие токены.
-func maskedHeaders(h http.Header) map[string]string {
+// maskedHeaders отдаёт заголовки запроса без секретов. Значение токена
+// заменяется на имя переменной (${ROLE_TOKEN}), чтобы находку можно было
+// воспроизвести curl'ом, не храня в кабинете рабочий токен.
+func maskedHeaders(h http.Header, role AuthzRole) map[string]string {
+	placeholder := "…"
+	if role.TokenEnv != "" {
+		placeholder = "${" + role.TokenEnv + "}"
+	}
 	out := make(map[string]string, len(h))
 	for k, v := range h {
 		val := strings.Join(v, ", ")
 		if secretHeader(k) {
-			val = maskSecret(val)
+			if strings.EqualFold(k, "Cookie") && role.Cookie != "" {
+				val = role.Cookie + "=" + placeholder
+			} else {
+				val = placeholder
+				if strings.EqualFold(k, "Authorization") {
+					val = "Bearer " + placeholder
+				}
+			}
 		}
 		out[k] = val
 	}
@@ -241,14 +253,6 @@ func secretHeader(name string) bool {
 		}
 	}
 	return false
-}
-
-func maskSecret(v string) string {
-	r := []rune(v)
-	if len(r) <= 8 {
-		return "…"
-	}
-	return string(r[:4]) + "…"
 }
 
 // clip ограничивает строку по рунам, чтобы отчёт не раздувался.

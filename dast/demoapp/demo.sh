@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Демо DAST на случайном варианте demoapp.
 #
-# Приложение включает 2–4 уязвимости из пяти и пишет ключ в файл, который
+# Приложение включает 2–4 уязвимости из набора и пишет ключ в файл, который
 # сканер не видит. DAST получает только адрес и учётки; совпадение
 # проверяется после прогона. Это защита от «сканирования по ответу».
 #
@@ -48,24 +48,32 @@ echo "== DAST: заголовки и матрица ролей"
 "$work/sgatedast" passive -scope "$here/scope.yaml" -out "$work/passive.json" >/dev/null 2>&1 || true
 "$work/sgatedast" authz -matrix "$here/authz.yaml" -out "$work/authz.json" -block high >/dev/null 2>&1 || true
 
+echo "== DAST: незакрытые ручки и перебор пароля"
+DAST_CONFIRM=1 "$work/sgatedast" anon -config "$here/anon.yaml" -out "$work/anon.json" -block high >/dev/null 2>&1 || true
+DAST_CONFIRM=1 "$work/sgatedast" brute -config "$here/brute.yaml" -out "$work/brute.json" -block high >/dev/null 2>&1 || true
+
 echo "== DAST: активные пробы"
 xss_body="$(curl -s "$base/hello?name=%3Cscript%3Ealert(1)%3C%2Fscript%3E" || true)"
 traversal_body="$(curl -s "$base/files?name=../main.go" || true)"
 ssrf_body="$(curl -s "$base/fetch?url=$base/health" || true)"
 
 echo "== сверка с ключом (ключ сканеру не передавался)"
-python3 - "$truth" "$work/authz.json" "$xss_body" "$traversal_body" "$ssrf_body" <<'PY'
+python3 - "$truth" "$work/authz.json" "$work/anon.json" "$work/brute.json" "$xss_body" "$traversal_body" "$ssrf_body" <<'PY'
 import json
 import sys
 
-truth_path, authz_path, xss, traversal, ssrf = sys.argv[1:6]
+truth_path, authz_path, anon_path, brute_path, xss, traversal, ssrf = sys.argv[1:8]
 truth = json.load(open(truth_path))
 active = set(truth.get("active") or [])
 
-try:
-    findings = json.load(open(authz_path))
-except Exception:
-    findings = []
+def load(path):
+    try:
+        return json.load(open(path)) or []
+    except Exception:
+        return []
+
+findings = load(authz_path) + load(anon_path)
+brute = load(brute_path)
 
 found = set()
 for f in findings:
@@ -80,6 +88,8 @@ if "ok" in ssrf and "forbidden" not in ssrf:
     found.add("VULN-04")
 if "package main" in traversal:
     found.add("VULN-05")
+if any("/api/debug/users" in f.get("file", "") for f in findings):
+    found.add("VULN-07")
 
 names = {
     "VULN-01": "IDOR: чужой проект",
@@ -87,6 +97,7 @@ names = {
     "VULN-03": "XSS: /hello",
     "VULN-04": "SSRF: /fetch",
     "VULN-05": "Path traversal: /files",
+    "VULN-07": "Ручка без авторизации",
 }
 tp = fn = fp = 0
 print(f"вариант seed={truth.get('seed')}")
@@ -106,6 +117,17 @@ for vid in names:
 
 print()
 print(f"итог: TP {tp}, пропущено {fn}, ложно {fp}")
+
+# Перебор пароля: слабый пароль alice и отсутствие блокировки в demoapp
+# включены всегда, поэтому сверяются отдельно от случайного варианта.
+weak = [f for f in brute if f.get("rule_id") == "brute-weak-password"]
+lockout = [f for f in brute if f.get("rule_id") == "brute-no-lockout"]
+print()
+print("перебор пароля (demoapp всегда):")
+print(f"  слабый пароль alice: {'найден' if any('alice' in f.get('message','') for f in weak) else 'ПРОПУСК'}")
+print(f"  ограничение попыток: {'есть' if not lockout else 'НЕТ (находка)'}")
+if not weak:
+    fn += 1
 raise SystemExit(0 if fn == 0 and fp == 0 else 1)
 PY
 

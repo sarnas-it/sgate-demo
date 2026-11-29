@@ -32,6 +32,10 @@ func main() {
 		runPassive(os.Args[2:])
 	case "authz":
 		runAuthz(os.Args[2:])
+	case "brute":
+		runBrute(os.Args[2:])
+	case "anon":
+		runAnon(os.Args[2:])
 	case "report":
 		runReport(os.Args[2:])
 	default:
@@ -41,7 +45,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: sgatedast discover|scan [flags]")
+	fmt.Fprintln(os.Stderr, "usage: sgatedast discover|scan|passive|authz|brute|anon|report [flags]")
 }
 
 func runDiscover(args []string) {
@@ -270,6 +274,77 @@ func runScan(args []string) {
 func dastPolicyBlocking(p *dast.Policy, f sarif.Finding) bool {
 	blocking, _, _ := p.Evaluate([]sarif.Finding{f})
 	return len(blocking) > 0
+}
+
+// runBrute — перебор пароля по списку и проверка ограничения попыток.
+func runBrute(args []string) {
+	fs := flag.NewFlagSet("brute", flag.ExitOnError)
+	configPath := fs.String("config", "dast/brute.example.yaml", "файл проверки входа")
+	out := fs.String("out", "dast/out/brute.json", "JSON-отчёт")
+	findingsOut := fs.String("findings-out", "", "дописать находки в общий JSONL")
+	block := fs.String("block", "high", "порог блокировки")
+	confirm := fs.Bool("confirm", false, "подтвердить согласованный стенд")
+	fs.Parse(args)
+	if !*confirm && os.Getenv("DAST_CONFIRM") != "1" {
+		fail(fmt.Errorf("нужно подтверждение: -confirm или DAST_CONFIRM=1"))
+	}
+	cfg, err := dast.LoadBrute(*configPath)
+	if err != nil {
+		fail(err)
+	}
+	findings, err := dast.RunBrute(context.Background(), &http.Client{Timeout: 20 * time.Second}, cfg)
+	if err != nil {
+		fail(err)
+	}
+	findings = dast.Dedup(findings)
+	writeFindings(findings, *out, *findingsOut, *block)
+}
+
+// runAnon — поиск ручек, которые отвечают без авторизации.
+func runAnon(args []string) {
+	fs := flag.NewFlagSet("anon", flag.ExitOnError)
+	configPath := fs.String("config", "dast/anon.example.yaml", "файл проверки доступа")
+	out := fs.String("out", "dast/out/anon.json", "JSON-отчёт")
+	findingsOut := fs.String("findings-out", "", "дописать находки в общий JSONL")
+	block := fs.String("block", "high", "порог блокировки")
+	confirm := fs.Bool("confirm", false, "подтвердить согласованный стенд")
+	fs.Parse(args)
+	if !*confirm && os.Getenv("DAST_CONFIRM") != "1" {
+		fail(fmt.Errorf("нужно подтверждение: -confirm или DAST_CONFIRM=1"))
+	}
+	cfg, err := dast.LoadAnon(*configPath)
+	if err != nil {
+		fail(err)
+	}
+	findings, err := dast.RunAnon(context.Background(), &http.Client{Timeout: 20 * time.Second}, cfg)
+	if err != nil {
+		fail(err)
+	}
+	findings = dast.Dedup(findings)
+	writeFindings(findings, *out, *findingsOut, *block)
+}
+
+// writeFindings печатает находки, пишет JSON и общий JSONL.
+func writeFindings(findings []sarif.Finding, out, findingsOut, block string) {
+	for _, f := range findings {
+		mark := "warn "
+		if policy.Rank(f.Severity) >= policy.Rank(block) {
+			mark = "BLOCK"
+		}
+		fmt.Printf("[%s] %s %s — %s\n", mark, f.Severity, f.File, f.Message)
+	}
+	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		fail(err)
+	}
+	b, _ := json.MarshalIndent(findings, "", "  ")
+	if err := os.WriteFile(out, append(b, '\n'), 0o644); err != nil {
+		fail(err)
+	}
+	if findingsOut != "" {
+		if err := dast.AppendFindings(findingsOut, findings); err != nil {
+			fail(err)
+		}
+	}
 }
 
 func runReport(args []string) {

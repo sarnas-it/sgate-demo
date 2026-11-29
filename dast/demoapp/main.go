@@ -1,6 +1,6 @@
 // Command demoapp — намеренно уязвимый стенд для демонстрации DAST.
 //
-// Вариант выбирается случайно: при старте включаются 2–4 уязвимости из пяти.
+// Вариант выбирается случайно: при старте включаются 2–4 уязвимости из набора.
 // Ключ (какие именно) пишется в файл DEMO_GROUND_TRUTH и сканеру не доступен:
 // DAST получает только адрес и учётки, а совпадение проверяется после прогона.
 //
@@ -44,7 +44,7 @@ type task struct {
 }
 
 // vulnIDs — полный набор демонстрируемых классов.
-var vulnIDs = []string{"VULN-01", "VULN-02", "VULN-03", "VULN-04", "VULN-05"}
+var vulnIDs = []string{"VULN-01", "VULN-02", "VULN-03", "VULN-04", "VULN-05", "VULN-07"}
 
 var (
 	mu    sync.Mutex
@@ -159,6 +159,7 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("/api/projects/", projectByID)
 	mux.HandleFunc("/api/tasks/", taskByID)
 	mux.HandleFunc("/api/admin/users", adminUsers)
+	mux.HandleFunc("/api/debug/users", debugUsers)
 	mux.HandleFunc("/hello", hello)
 	mux.HandleFunc("/fetch", fetch)
 	mux.HandleFunc("/files", files)
@@ -285,6 +286,16 @@ func adminUsers(w http.ResponseWriter, r *http.Request) {
 	// Проверка есть всегда — контрольный сценарий для матрицы ролей.
 	if u.Role != "admin" {
 		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(users)
+}
+
+// debugUsers — служебная ручка, которую забыли закрыть: в уязвимом варианте
+// отдаёт всех пользователей с паролями без авторизации.
+func debugUsers(w http.ResponseWriter, r *http.Request) {
+	if !enabled("VULN-07") { // VULN-07 (unprotected): ручка без проверки токена
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	_ = json.NewEncoder(w).Encode(users)

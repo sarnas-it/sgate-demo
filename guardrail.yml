@@ -27,6 +27,9 @@ ignore:
     - rule: email
       path: "core/internal/cabinet/*_test.go"
       reason: "тестовые адреса в unit-тестах кабинета, не ПДн"
+    - rule: generic_api_key
+      path: "core/internal/dast/*_test.go"
+      reason: "шаблон тела входа с ${username}/${password} в тесте, не ключ"
     - rule: email
       path: "core/cmd/sgate/*_test.go"
       reason: "адрес git-автора во временном репозитории теста, не ПДн"
