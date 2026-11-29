@@ -28,6 +28,7 @@ func main() {
 	data := flag.String("data", env("SGATE_CABINET_DATA", "./cabinet-data"), "каталог хранилища")
 	adminEmail := flag.String("admin-email", os.Getenv("CABINET_ADMIN_EMAIL"), "email первого администратора")
 	adminPass := flag.String("admin-password", os.Getenv("CABINET_ADMIN_PASSWORD"), "пароль первого администратора")
+	base := flag.String("base", os.Getenv("SGATE_CABINET_BASE"), "базовый путь за прокси (например, /sgate)")
 	flag.Parse()
 
 	store, err := cabinet.NewFileStore(*data)
@@ -37,7 +38,7 @@ func main() {
 	if _, err := store.BootstrapAdmin(*adminEmail, *adminPass); err != nil {
 		log.Fatalf("cabinet: %v", err)
 	}
-	srv, err := cabinet.NewServer(store)
+	srv, err := cabinet.NewServer(store, *base)
 	if err != nil {
 		log.Fatalf("cabinet: %v", err)
 	}

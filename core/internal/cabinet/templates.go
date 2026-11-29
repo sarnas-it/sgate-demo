@@ -53,11 +53,11 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 </head><body>
 {{if .User}}<header>
 <span class="brand">SGATE</span>
-<a href="/">запуски</a>
-{{if .IsAdmin}}<a href="/projects">проекты</a><a href="/admin/users">пользователи</a>{{end}}
+<a href="{{url "/"}}">запуски</a>
+{{if .IsAdmin}}<a href="{{url "/projects"}}">проекты</a><a href="{{url "/admin/users"}}">пользователи</a>{{end}}
 <span class="spacer"></span>
 <span class="muted">{{.User.Email}}</span>
-<form method="post" action="/logout"><button type="submit">выход</button></form>
+<form method="post" action="{{url "/logout"}}"><button type="submit">выход</button></form>
 </header>{{end}}
 {{end}}
 
@@ -67,7 +67,7 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <main><div class="card login">
 <h1>Вход в кабинет</h1>
 {{if .Error}}<div class="failed">Неверный email или пароль.</div>{{end}}
-<form method="post" action="/login" class="stack" style="flex-direction:column">
+<form method="post" action="{{url "/login"}}" class="stack" style="flex-direction:column">
 <label>Email<input name="email" type="email" required autofocus></label>
 <label>Пароль<input name="password" type="password" required></label>
 <button class="primary" type="submit">Войти</button>
@@ -85,9 +85,9 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 {{range .Runs}}
 <tr>
 <td>{{if .Project}}{{.Project}}{{else}}<span class="muted">—</span>{{end}}</td>
-<td><a href="/runs/{{.ID}}">{{.Repo}}</a>{{if .Failed}}<div class="failed">сбой: {{range .Failed}}{{.}} {{end}}</div>{{end}}</td>
+<td><a href="{{url "/runs/"}}{{.ID}}">{{.Repo}}</a>{{if .Failed}}<div class="failed">сбой: {{range .Failed}}{{.}} {{end}}</div>{{end}}</td>
 <td class="muted">{{date .Started}}<br><code>{{.ID}}</code></td>
-<td><a href="/runs/{{.ID}}">{{.Total}}</a></td>
+<td><a href="{{url "/runs/"}}{{.ID}}">{{.Total}}</a></td>
 <td>{{.Critical}}</td><td>{{.High}}</td><td>{{.Medium}}</td><td>{{.Low}}</td>
 </tr>
 {{end}}
@@ -153,7 +153,7 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <h1>Проекты</h1>
 {{if .Message}}<div class="msg">{{.Message}}</div>{{end}}
 {{if .NewToken}}<div class="token">Токен приёма запусков (показывается один раз):<br><code>{{.NewToken}}</code></div>{{end}}
-<form method="post" action="/projects" class="stack">
+<form method="post" action="{{url "/projects"}}" class="stack">
 <label>Название<input name="name" required placeholder="sgate-demo"></label>
 <label>Репозиторий<input name="repo" required placeholder="sarnas-it/sgate-demo"></label>
 <button class="primary" type="submit">Создать проект</button>
@@ -163,7 +163,7 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <tbody>
 {{range .Projects}}
 <tr><td>{{.Name}}</td><td><code>{{.Repo}}</code></td><td class="muted">{{date .CreatedAt}}</td>
-<td><form method="post" action="/projects/{{.ID}}/rotate"><button type="submit">выпустить новый</button></form></td></tr>
+<td><form method="post" action="{{url "/projects/"}}{{.ID}}/rotate"><button type="submit">выпустить новый</button></form></td></tr>
 {{end}}
 </tbody></table>
 </div>
@@ -174,7 +174,7 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <div class="card">
 <h1>Пользователи</h1>
 {{if .Message}}<div class="msg">{{.Message}}</div>{{end}}
-<form method="post" action="/admin/users" class="stack">
+<form method="post" action="{{url "/admin/users"}}" class="stack">
 <label>Email<input name="email" type="email" required></label>
 <label>Пароль<input name="password" type="password" required minlength="8"></label>
 <label>Роль<select name="role"><option value="viewer">viewer</option><option value="admin">admin</option></select></label>
@@ -186,7 +186,7 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <tbody>
 {{range .Users}}
 <tr><td>{{.Email}}</td><td>{{.Role}}</td><td class="muted">{{len .Projects}}</td>
-<td><a href="/admin/users/{{.ID}}">проекты</a></td></tr>
+<td><a href="{{url "/admin/users/"}}{{.ID}}">проекты</a></td></tr>
 {{end}}
 </tbody></table>
 </div>
@@ -196,9 +196,9 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <main>
 <div class="card">
 <h1>Проекты: {{.Target.Email}}</h1>
-<form method="post" action="/admin/users/{{.Target.ID}}/projects">
+<form method="post" action="{{url "/admin/users/"}}{{.Target.ID}}/projects">
 <div class="checkboxes">{{range .Projects}}<label><input type="checkbox" name="projects" value="{{.ID}}" {{if hasProject $.Target.Projects .ID}}checked{{end}}>{{.Name}}</label>{{end}}</div>
-<p><button class="primary" type="submit">Сохранить</button> <a href="/admin/users">назад</a></p>
+<p><button class="primary" type="submit">Сохранить</button> <a href="{{url "/admin/users"}}">назад</a></p>
 </form>
 </div>
 </main>{{template "foot"}}{{end}}

@@ -45,7 +45,7 @@ func setupEnv(t *testing.T) *testEnv {
 	if _, err := store.CreateUser("viewer@example.com", "viewer-pass", "viewer", []string{pa.ID}); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := NewServer(store)
+	srv, err := NewServer(store, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,6 +165,49 @@ func TestIngestWithProjectTokenAndRotation(t *testing.T) {
 	}
 	if code := post(env.tokenA); code != http.StatusUnauthorized {
 		t.Fatalf("старый токен после ротации: код %d, ожидался 401", code)
+	}
+}
+
+// TestBasePathLinks — за прокси с префиксом (/sgate) ссылки должны быть
+// абсолютными с префиксом, иначе кабинет «уводит» на корень сайта.
+func TestBasePathLinks(t *testing.T) {
+	store, err := NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, err := store.BootstrapAdmin("admin@example.com", "admin-pass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _, err := store.CreateProject("Alpha", "github.com/acme/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SaveRun(p.ID, sampleRun("run-a")); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(store, "/sgate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	token, err := store.CreateSession(admin.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	for _, want := range []string{`href="/sgate/runs/`, `action="/sgate/logout"`, `href="/sgate/projects"`} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("нет префикса в ссылке %q", want)
+		}
 	}
 }
 
