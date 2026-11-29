@@ -49,3 +49,26 @@ func TestCodeURL(t *testing.T) {
 		}
 	}
 }
+
+func TestExplain(t *testing.T) {
+	cases := []struct {
+		name, why, fix string
+		f              sarif.Finding
+	}{
+		{"bandit-b404", "аргументы", "принятое", sarif.Finding{Analyzer: "bandit", RuleID: "B404"}},
+		{"ssa-sql", "SQL", "параметр", sarif.Finding{Analyzer: "ssa", RuleID: "sgate-ssa-taint-sql"}},
+		{"ssrf", "SSRF", "allowlist", sarif.Finding{Analyzer: "ssa", RuleID: "sgate-ssa-taint-ssrf"}},
+		{"unknown", "небезопасна", "Проверьте", sarif.Finding{Analyzer: "x", RuleID: "X9"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			why, fix := Explain(tc.f)
+			if !strings.Contains(why, tc.why) {
+				t.Errorf("why = %q, ожидалось %q", why, tc.why)
+			}
+			if !strings.Contains(fix, tc.fix) {
+				t.Errorf("fix = %q, ожидалось %q", fix, tc.fix)
+			}
+		})
+	}
+}

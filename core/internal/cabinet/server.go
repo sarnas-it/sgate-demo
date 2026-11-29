@@ -57,6 +57,8 @@ func NewServer(store *FileStore, base string) (*Server, error) {
 		"analyzerName": AnalyzerName,
 		"base":         func(p string) string { return filepath.Base(p) },
 		"codeURL":      codeURL,
+		"why":          func(f sarif.Finding) string { w, _ := Explain(f); return w },
+		"fix":          func(f sarif.Finding) string { _, x := Explain(f); return x },
 		"hasProject": func(list []string, id string) bool {
 			for _, v := range list {
 				if v == id {
