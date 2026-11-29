@@ -22,13 +22,26 @@ const sessionCookie = "sgate_session"
 type Server struct {
 	store *FileStore
 	tmpl  *template.Template
+	base  string
+}
+
+func normalizeBase(base string) string {
+	base = strings.TrimSpace(base)
+	if base == "" || base == "/" {
+		return ""
+	}
+	if !strings.HasPrefix(base, "/") {
+		base = "/" + base
+	}
+	return strings.TrimSuffix(base, "/")
 }
 
 // NewServer собирает сервер.
-func NewServer(store *FileStore) (*Server, error) {
+func NewServer(store *FileStore, base string) (*Server, error) {
 	if store == nil {
 		return nil, fmt.Errorf("cabinet: store не задан")
 	}
+	base = normalizeBase(base)
 	t, err := template.New("cabinet").Funcs(template.FuncMap{
 		"date":     func(t time.Time) string { return t.Local().Format("02.01.2006 15:04") },
 		"sevLabel": severityLabel,
@@ -39,6 +52,7 @@ func NewServer(store *FileStore) (*Server, error) {
 			}
 			return s[:n] + "…"
 		},
+		"url": func(path string) string { return base + path },
 		"hasProject": func(list []string, id string) bool {
 			for _, v := range list {
 				if v == id {
@@ -51,7 +65,7 @@ func NewServer(store *FileStore) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cabinet: шаблоны: %w", err)
 	}
-	return &Server{store: store, tmpl: t}, nil
+	return &Server{store: store, tmpl: t, base: base}, nil
 }
 
 // Handler возвращает маршруты.
@@ -102,7 +116,7 @@ func (s *Server) requireUser(w http.ResponseWriter, r *http.Request) (User, bool
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return User{}, false
 	}
-	http.Redirect(w, r, "/login", http.StatusSeeOther)
+	http.Redirect(w, r, s.base+"/login", http.StatusSeeOther)
 	return User{}, false
 }
 
@@ -120,10 +134,10 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (User, boo
 
 func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.currentUser(r); ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
+		http.Redirect(w, r, s.base+"/", http.StatusSeeOther)
 		return
 	}
-	s.render(w, "login", map[string]any{"Title": "Вход", "Error": r.URL.Query().Get("error") != ""})
+	s.render(w, "login", map[string]any{"Title": "Вход", "Error": r.URL.Query().Get("error") != "", "IsAdmin": false})
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -133,7 +147,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	u, err := s.store.Authenticate(r.FormValue("email"), r.FormValue("password"))
 	if err != nil {
-		http.Redirect(w, r, "/login?error=1", http.StatusSeeOther)
+		http.Redirect(w, r, s.base+"/login?error=1", http.StatusSeeOther)
 		return
 	}
 	token, err := s.store.CreateSession(u.ID)
@@ -144,13 +158,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
 		Value:    token,
-		Path:     "/",
+		Path:     s.cookiePath(),
 		MaxAge:   int((12 * time.Hour).Seconds()),
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   s.secureRequest(r),
 	})
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, s.base+"/", http.StatusSeeOther)
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -158,10 +172,17 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		s.store.DeleteSession(c.Value)
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
+		Name: sessionCookie, Value: "", Path: s.cookiePath(), MaxAge: -1,
 		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secureRequest(r),
 	})
-	http.Redirect(w, r, "/login", http.StatusSeeOther)
+	http.Redirect(w, r, s.base+"/login", http.StatusSeeOther)
+}
+
+func (s *Server) cookiePath() string {
+	if s.base == "" {
+		return "/"
+	}
+	return s.base
 }
 
 func (s *Server) secureRequest(r *http.Request) bool {
