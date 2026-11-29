@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"code.sarnas.ru/sgate/internal/sarif"
 )
 
 type testEnv struct {
@@ -220,5 +222,58 @@ func TestViewerAPISeesOnlyOwnProject(t *testing.T) {
 	}
 	if !strings.Contains(body, "run-a") || strings.Contains(body, "run-b") {
 		t.Fatalf("API отдал чужие запуски: %s", body)
+	}
+}
+
+// TestRunPageHumanReadable — в основной таблице не должно быть кодов правил:
+// читатель видит русское описание и человеческое имя анализатора.
+func TestRunPageHumanReadable(t *testing.T) {
+	store, err := NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, err := store.BootstrapAdmin("admin@example.com", "admin-pass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _, err := store.CreateProject("Demo", "sarnas-it/sgate-demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := sampleRun("bandit-run")
+	run.Meta.Commit = "25a69d88a7bf0123456789abcdef0123456789ab"
+	run.Findings = []sarif.Finding{{
+		Analyzer: "bandit", RuleID: "B404", Severity: "low",
+		Message: "Consider possible security implications associated with the subprocess module",
+		File:    "scripts/tool.py", Line: 10,
+	}}
+	if _, err := store.SaveRun(p.ID, run); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(store, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	token, _ := store.CreateSession(admin.ID)
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/runs/bandit-run", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	for _, want := range []string{
+		"Импортирован модуль subprocess", "Bandit · Python", "<th>Проблема</th>", "<th>Источник</th>",
+		"https://github.com/sarnas-it/sgate-demo/blob/25a69d88a7bf0123456789abcdef0123456789ab/scripts/tool.py#L10",
+	} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("карточка не содержит %q", want)
+		}
+	}
+	if strings.Contains(string(body), "<th>Правило</th>") {
+		t.Error("в таблице осталась колонка с кодом правила")
 	}
 }

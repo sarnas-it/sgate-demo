@@ -133,14 +133,19 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <div class="card">
 <h2>Находки</h2>
 <table>
-<thead><tr><th>Уровень</th><th>Правило</th><th>Расположение</th><th>Что</th></tr></thead>
+<thead><tr><th>Уровень</th><th>Проблема</th><th>Где</th><th>Источник</th></tr></thead>
 <tbody>
 {{range .Findings}}
 <tr>
 <td><span class="chip {{sevClass .Severity}}">{{sevLabel .Severity}}</span></td>
-<td><code>{{.Analyzer}}/{{.RuleID}}</code>{{if .GOSTType}}<div class="muted">ГОСТ {{.GOSTType}}</div>{{end}}</td>
-<td><code>{{.File}}:{{.Line}}</code></td>
-<td>{{describe .}}{{if .Message}}<details class="orig"><summary>детали</summary><div class="muted">{{.Message}}</div></details>{{end}}</td>
+<td>{{describe .}}
+{{if or .Message .RuleID}}<details class="orig"><summary>детали</summary>
+{{if .RuleID}}<div class="muted">Правило: {{.Analyzer}}/{{.RuleID}}</div>{{end}}
+{{if .Message}}<div class="muted">{{.Message}}</div>{{end}}
+</details>{{end}}</td>
+{{$url := codeURL $.Run.Meta.Repo $.Run.Meta.Commit .File .Line}}
+<td>{{if $url}}<a href="{{$url}}" target="_blank" rel="noopener" title="{{.File}}:{{.Line}}">{{base .File}}:{{.Line}}</a>{{else}}<code title="{{.File}}:{{.Line}}">{{base .File}}:{{.Line}}</code>{{end}}</td>
+<td>{{analyzerName .Analyzer}}{{if .GOSTType}}<div class="muted">ГОСТ {{.GOSTType}}</div>{{end}}</td>
 </tr>
 {{end}}
 </tbody></table>

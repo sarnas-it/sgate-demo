@@ -1,6 +1,8 @@
 package cabinet
 
 import (
+	"path/filepath"
+	"strconv"
 	"strings"
 
 	"code.sarnas.ru/sgate/internal/gost"
@@ -38,6 +40,31 @@ var banditDescriptions = map[string]string{
 	"B702": "Использование Mako-шаблонов без экранирования",
 }
 
+// analyzerNames — человеческие имена анализаторов: код bandit/B404 в
+// основной таблице ничего не говорит читателю.
+var analyzerNames = map[string]string{
+	"bandit":       "Bandit · Python",
+	"gosec":        "gosec · Go",
+	"semgrep":      "Semgrep",
+	"ast":          "SGATE AST · Go",
+	"astpy":        "SGATE AST · Python",
+	"taint":        "SGATE taint · Go",
+	"ssa":          "SGATE SSA · Go",
+	"authz":        "SGATE авторизация",
+	"passive-wstg": "SGATE passive",
+}
+
+// AnalyzerName возвращает читаемое имя анализатора.
+func AnalyzerName(analyzer string) string {
+	if name, ok := analyzerNames[analyzer]; ok {
+		return name
+	}
+	if analyzer == "" {
+		return "—"
+	}
+	return analyzer
+}
+
 // Describe возвращает человеческое пояснение находки: сначала описание из
 // GOST-каталога (gosec, semgrep, taint, ssa), затем словарь Bandit, затем
 // честное «требует проверки».
@@ -58,4 +85,32 @@ func Describe(f sarif.Finding) string {
 		return "Правило AST-модуля SGATE: требует проверки"
 	}
 	return "Требует проверки: правило " + f.RuleID
+}
+
+// codeURL собирает ссылку на строку кода в GitHub, если репозиторий задан
+// как org/name и известна ревизия. Иначе пустая строка: лучше показать
+// путь текстом, чем вести в никуда.
+func codeURL(repo, commit, file string, line int) string {
+	repo = strings.TrimSpace(repo)
+	commit = strings.TrimSpace(commit)
+	if strings.Contains(repo, "://") || strings.HasPrefix(repo, "/") || strings.Count(repo, "/") != 1 {
+		return ""
+	}
+	if len(commit) < 7 || len(commit) > 40 {
+		return ""
+	}
+	for _, r := range commit {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') && (r < 'A' || r > 'F') {
+			return ""
+		}
+	}
+	file = strings.TrimPrefix(filepath.ToSlash(file), "/")
+	if file == "" || strings.Contains(file, "..") {
+		return ""
+	}
+	url := "https://github.com/" + repo + "/blob/" + commit + "/" + file
+	if line > 0 {
+		url += "#L" + strconv.Itoa(line)
+	}
+	return url
 }
