@@ -27,6 +27,9 @@ ignore:
     - rule: email
       path: "core/internal/cabinet/*_test.go"
       reason: "тестовые адреса в unit-тестах кабинета, не ПДн"
+    - rule: email
+      path: "core/cmd/sgate/*_test.go"
+      reason: "адрес git-автора во временном репозитории теста, не ПДн"
     - rule: phone_ru
       path: "core/testdata/real-corpus/markings/**"
       reason: "hex-отпечатки находок случайно совпадают с шаблоном телефона; это данные триажа, не ПДн"
