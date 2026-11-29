@@ -340,6 +340,27 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 {{else}}<div class="empty">Запусков ещё нет.</div>{{end}}
 </div>
 
+{{if .Latest}}
+<div class="card">
+<h2>Последние находки ({{.Latest.Meta.ID}})</h2>
+<div class="legend">Показаны до 20 находок последнего запуска.</div>
+<table>
+<thead><tr><th>Уровень</th><th>Проблема</th><th>Где</th><th>Источник</th></tr></thead>
+<tbody>
+{{range .LatestFindings}}
+{{$url := codeURL $.Latest.Meta.Repo $.Latest.Meta.Commit .File .Line}}
+<tr>
+<td><span class="chip {{sevClass .Severity}}">{{sevLabel .Severity}}</span></td>
+<td>{{describe .}}</td>
+<td>{{if $url}}<a href="{{$url}}" target="_blank" rel="noopener">{{base .File}}:{{.Line}}</a>{{else}}<code>{{base .File}}:{{.Line}}</code>{{end}}</td>
+<td>{{analyzerName .Analyzer}}</td>
+</tr>
+{{end}}
+</tbody></table>
+{{if .LatestMore}}<p><a href="{{url "/runs/"}}{{.Latest.Meta.ID}}">все находки запуска</a></p>{{end}}
+</div>
+{{end}}
+
 <div class="card">
 <h2>Уязвимые зависимости</h2>
 {{if .HasSCA}}

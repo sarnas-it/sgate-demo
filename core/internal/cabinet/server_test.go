@@ -357,6 +357,7 @@ func TestProjectPageWithSCAAndDAST(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Alpha", "github.com/acme/a", "Проверки (SAST)", "run-a",
+		"Последние находки", "SQL-инъекция",
 		"Уязвимые зависимости", "next", "16.3.8", "GHSA-x",
 		"DAST", "ATHZ: проверено", "роль user получила 200",
 	} {
