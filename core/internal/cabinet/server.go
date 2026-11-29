@@ -52,13 +52,14 @@ func NewServer(store *FileStore, base string) (*Server, error) {
 			}
 			return s[:n] + "…"
 		},
-		"url":          func(path string) string { return base + path },
-		"describe":     Describe,
-		"analyzerName": AnalyzerName,
-		"base":         func(p string) string { return filepath.Base(p) },
-		"codeURL":      codeURL,
-		"why":          func(f sarif.Finding) string { w, _ := Explain(f); return w },
-		"fix":          func(f sarif.Finding) string { _, x := Explain(f); return x },
+		"url":           func(path string) string { return base + path },
+		"describe":      Describe,
+		"analyzerName":  AnalyzerName,
+		"analyzerAbout": AnalyzerAbout,
+		"base":          func(p string) string { return filepath.Base(p) },
+		"codeURL":       codeURL,
+		"why":           func(f sarif.Finding) string { w, _ := Explain(f); return w },
+		"fix":           func(f sarif.Finding) string { _, x := Explain(f); return x },
 		"hasProject": func(list []string, id string) bool {
 			for _, v := range list {
 				if v == id {

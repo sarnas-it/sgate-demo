@@ -162,7 +162,8 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 
 {{if .ByAnalyzer}}
 <div class="card"><h2>По анализаторам</h2>
-<table><tbody>{{range .ByAnalyzer}}<tr><td><code>{{.Name}}</code></td><td>{{.N}}</td></tr>{{end}}</tbody></table>
+<div class="legend">Анализатор — инструмент, который искал проблемы и дал свои находки.</div>
+<table><tbody>{{range .ByAnalyzer}}<tr><td>{{analyzerName .Name}}{{with analyzerAbout .Name}}<div class="muted">{{.}}</div>{{end}}</td><td>{{.N}}</td></tr>{{end}}</tbody></table>
 </div>
 {{end}}
 </main>{{template "foot"}}{{end}}

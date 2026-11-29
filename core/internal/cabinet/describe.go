@@ -54,6 +54,27 @@ var analyzerNames = map[string]string{
 	"passive-wstg": "SGATE passive",
 }
 
+// analyzerAbout — одна строка о том, что это за инструмент.
+var analyzerAbout = map[string]string{
+	"bandit":       "статический анализатор Python (PyCQA): subprocess, eval, пароли, крипто",
+	"gosec":        "статический анализатор Go: инъекции, файлы, TLS, крипто",
+	"semgrep":      "универсальный анализатор по правилам (локальные правила SGATE)",
+	"ast":          "собственные AST-правила SGATE для Go",
+	"astpy":        "собственные AST-правила SGATE для Python",
+	"taint":        "межпакетный поток данных Go: ввод → опасная операция",
+	"ssa":          "SSA-проход SGATE: косвенные вызовы и память",
+	"authz":        "DAST: матрица ролей, IDOR и права доступа",
+	"passive-wstg": "DAST: заголовки, cookie, служебные файлы",
+}
+
+// AnalyzerAbout возвращает пояснение к анализатору.
+func AnalyzerAbout(analyzer string) string {
+	if about, ok := analyzerAbout[analyzer]; ok {
+		return about
+	}
+	return ""
+}
+
 // AnalyzerName возвращает читаемое имя анализатора.
 func AnalyzerName(analyzer string) string {
 	if name, ok := analyzerNames[analyzer]; ok {
