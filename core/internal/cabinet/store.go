@@ -231,6 +231,40 @@ func (s *FileStore) ChangePassword(userID, current, next, keepSession string) er
 	return ErrNotFound
 }
 
+// storeCounts — сводка для метрик.
+type storeCounts struct {
+	Users    int
+	Projects int
+	Runs     int
+}
+
+// Counts считает пользователей, проекты и запуски. Файлы запусков
+// подсчитываются по каталогам: отдельного индекса нет, объём — сотни.
+func (s *FileStore) Counts() storeCounts {
+	s.mu.Lock()
+	c := storeCounts{Users: len(s.st.Users), Projects: len(s.st.Projects)}
+	s.mu.Unlock()
+	entries, err := os.ReadDir(filepath.Join(s.dir, "runs"))
+	if err != nil {
+		return c
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		files, err := os.ReadDir(filepath.Join(s.dir, "runs", e.Name()))
+		if err != nil {
+			continue
+		}
+		for _, f := range files {
+			if !f.IsDir() && strings.HasSuffix(f.Name(), ".json") {
+				c.Runs++
+			}
+		}
+	}
+	return c
+}
+
 // Dir — каталог данных (для журнала и бэкапа).
 func (s *FileStore) Dir() string { return s.dir }
 

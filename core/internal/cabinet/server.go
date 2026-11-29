@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -25,11 +26,12 @@ const sessionCookie = "sgate_session"
 
 // Server — HTTP-слой кабинета.
 type Server struct {
-	store *FileStore
-	tmpl  *template.Template
-	base  string
-	guard *loginGuard
-	audit *auditLog
+	store   *FileStore
+	tmpl    *template.Template
+	base    string
+	guard   *loginGuard
+	audit   *auditLog
+	metrics *metrics
 }
 
 func normalizeBase(base string) string {
@@ -85,9 +87,32 @@ func NewServer(store *FileStore, base string) (*Server, error) {
 	}
 	return &Server{
 		store: store, tmpl: t, base: base,
-		guard: newLoginGuard(envInt("SGATE_LOGIN_MAX", 10), envDuration("SGATE_LOGIN_WINDOW", 15*time.Minute)),
-		audit: newAuditLog(store.Dir()),
+		guard:   newLoginGuard(envInt("SGATE_LOGIN_MAX", 10), envDuration("SGATE_LOGIN_WINDOW", 15*time.Minute)),
+		audit:   newAuditLog(store.Dir()),
+		metrics: newMetrics(),
 	}, nil
+}
+
+// observe собирает метрики и пишет журнал доступа JSON-строками в stdout.
+func (s *Server) observe(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w}
+		next.ServeHTTP(rec, r)
+		if rec.status == 0 {
+			rec.status = http.StatusOK
+		}
+		s.metrics.incHTTP(r.Method, rec.status)
+		if r.URL.Path != "/healthz" && r.URL.Path != "/metrics" {
+			slog.Info("http",
+				"method", r.Method,
+				"path", r.URL.Path,
+				"status", rec.status,
+				"ms", time.Since(start).Milliseconds(),
+				"ip", clientIP(r),
+			)
+		}
+	})
 }
 
 // envInt читает целое из окружения, иначе — значение по умолчанию.
@@ -141,7 +166,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/dast", s.handleDASTIngest)
 	mux.HandleFunc("GET /api/v1/runs", s.handleListAPI)
 	mux.HandleFunc("GET /api/v1/runs/{id}", s.handleGetAPI)
-	return mux
+
+	mux.HandleFunc("GET /metrics", s.handleMetrics)
+	return s.observe(mux)
 }
 
 // --- аутентификация ---
@@ -177,6 +204,31 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (User, boo
 		return User{}, false
 	}
 	return u, true
+}
+
+// handleMetrics отдаёт метрики Prometheus. Доступ — Bearer
+// SGATE_METRICS_TOKEN или сессия администратора: счётчики не должны быть
+// публичными.
+func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	token := strings.TrimSpace(os.Getenv("SGATE_METRICS_TOKEN"))
+	allowed := false
+	if token != "" {
+		h := r.Header.Get("Authorization")
+		if strings.HasPrefix(h, "Bearer ") {
+			got := strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
+			allowed = subtle.ConstantTimeCompare([]byte(got), []byte(token)) == 1
+		}
+	}
+	if !allowed {
+		if u, ok := s.currentUser(r); ok && u.Role == "admin" {
+			allowed = true
+		}
+	}
+	if !allowed {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	s.metrics.write(w, s.store.Counts())
 }
 
 const csrfCookie = "sgate_csrf"
@@ -239,6 +291,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
 	// Перебор: после N неудач ключ (адрес или учётка) закрыт на окно.
 	if wait, blocked := s.guard.Blocked(ip, email); blocked {
+		s.metrics.incLoginBlocked()
 		s.audit.Add(AuditEntry{Actor: email, IP: ip, Action: "login.blocked", Result: "429"})
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -252,6 +305,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	u, err := s.store.Authenticate(email, r.FormValue("password"))
 	if err != nil {
 		s.guard.Fail(ip, email)
+		s.metrics.incLoginFailed()
 		s.audit.Add(AuditEntry{Actor: email, IP: ip, Action: "login.failure", Result: "401"})
 		http.Redirect(w, r, s.base+"/login?error=1", http.StatusSeeOther)
 		return
@@ -545,6 +599,7 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	s.metrics.incIngest("run")
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(map[string]string{"id": saved.Meta.ID, "project": project.ID})
@@ -567,6 +622,7 @@ func (s *Server) handleSCAIngest(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	s.metrics.incIngest("sca")
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(map[string]any{"project": project.ID, "vulnerable": len(rep.Vulnerable)})
@@ -589,6 +645,7 @@ func (s *Server) handleDASTIngest(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	s.metrics.incIngest("dast")
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(map[string]any{"project": project.ID, "findings": len(rep.Findings)})
