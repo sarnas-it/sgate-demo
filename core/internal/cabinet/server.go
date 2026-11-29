@@ -256,7 +256,7 @@ func (s *Server) handleRunPage(w http.ResponseWriter, r *http.Request) {
 		"Repo":       displayRepo(run.Meta.Repo),
 		"Summary":    summarize(run, nil),
 		"Findings":   findings,
-		"ByAnalyzer": byAnalyzer(run.Findings),
+		"ByAnalyzer": byAnalyzer(run),
 		"IsAdmin":    u.Role == "admin",
 	})
 }
@@ -514,28 +514,41 @@ func displayRepo(repo string) string {
 	return repo
 }
 
-func byAnalyzer(findings []sarif.Finding) []struct {
-	Name string
-	N    int
-} {
+type analyzerRow struct {
+	Name   string
+	N      int
+	Failed bool
+}
+
+// byAnalyzer перечисляет все запущенные анализаторы, а не только те, что
+// дали находки: «0 находок» — это результат, и его нужно видеть.
+func byAnalyzer(run runs.Run) []analyzerRow {
 	counts := map[string]int{}
-	for _, f := range findings {
+	for _, f := range run.Findings {
 		counts[f.Analyzer]++
 	}
-	names := make([]string, 0, len(counts))
-	for n := range counts {
+	failed := map[string]bool{}
+	for _, name := range run.Meta.Failed {
+		failed[name] = true
+	}
+	seen := map[string]bool{}
+	for _, name := range run.Meta.Analyzers {
+		seen[name] = true
+	}
+	for name := range counts {
+		seen[name] = true
+	}
+	for name := range failed {
+		seen[name] = true
+	}
+	names := make([]string, 0, len(seen))
+	for n := range seen {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	out := make([]struct {
-		Name string
-		N    int
-	}, 0, len(names))
+	out := make([]analyzerRow, 0, len(names))
 	for _, n := range names {
-		out = append(out, struct {
-			Name string
-			N    int
-		}{n, counts[n]})
+		out = append(out, analyzerRow{Name: n, N: counts[n], Failed: failed[n]})
 	}
 	return out
 }

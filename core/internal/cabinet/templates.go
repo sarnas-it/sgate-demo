@@ -162,8 +162,8 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 
 {{if .ByAnalyzer}}
 <div class="card"><h2>По анализаторам</h2>
-<div class="legend">Анализатор — инструмент, который искал проблемы и дал свои находки.</div>
-<table><tbody>{{range .ByAnalyzer}}<tr><td>{{analyzerName .Name}}{{with analyzerAbout .Name}}<div class="muted">{{.}}</div>{{end}}</td><td>{{.N}}</td></tr>{{end}}</tbody></table>
+<div class="legend">Анализатор — инструмент, который искал проблемы. Показаны все запущенные, включая те, что дали 0 находок. Если Go-анализаторов нет — в репозитории не найден <code>go.mod</code>.</div>
+<table><tbody>{{range .ByAnalyzer}}<tr><td>{{analyzerName .Name}}{{with analyzerAbout .Name}}<div class="muted">{{.}}</div>{{end}}{{if .Failed}}<div class="failed">сбой анализатора: результаты неполные</div>{{end}}</td><td>{{.N}}</td></tr>{{end}}</tbody></table>
 </div>
 {{end}}
 </main>{{template "foot"}}{{end}}
