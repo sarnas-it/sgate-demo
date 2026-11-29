@@ -559,3 +559,44 @@ func TestAuditLog(t *testing.T) {
 		t.Fatalf("страница журнала: код %d", code)
 	}
 }
+
+func TestMetrics(t *testing.T) {
+	t.Setenv("SGATE_METRICS_TOKEN", "metrics-secret")
+	env := setupEnv(t)
+
+	resp, err := http.Get(env.ts.URL + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("без токена: код %d, ожидался 403", resp.StatusCode)
+	}
+
+	req, _ := http.NewRequest(http.MethodGet, env.ts.URL+"/metrics", nil)
+	req.Header.Set("Authorization", "Bearer metrics-secret")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("с токеном: код %d", resp.StatusCode)
+	}
+	for _, want := range []string{
+		"sgate_http_requests_total{method=\"GET\",code=\"403\"}",
+		"sgate_projects 2", "sgate_users 2", "sgate_runs 2",
+		"sgate_uptime_seconds", "sgate_login_failures_total",
+	} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("в метриках нет %q:\n%s", want, body)
+		}
+	}
+
+	// Метрики доступны и администратору через сессию.
+	admin := login(t, env.ts, "admin@example.com", "admin-pass-12")
+	if code, _ := fetch(t, admin, env.ts.URL+"/metrics"); code != http.StatusOK {
+		t.Errorf("метрики для админа: код %d", code)
+	}
+}

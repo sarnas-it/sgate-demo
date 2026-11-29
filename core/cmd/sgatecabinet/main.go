@@ -9,6 +9,7 @@ package main
 import (
 	"flag"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"time"
@@ -24,6 +25,8 @@ func env(key, def string) string {
 }
 
 func main() {
+	// Логи — JSON-строками: их читает journald/сборщик, а не человек.
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	addr := flag.String("addr", env("SGATE_CABINET_ADDR", ":8090"), "адрес прослушивания")
 	data := flag.String("data", env("SGATE_CABINET_DATA", "./cabinet-data"), "каталог хранилища")
 	adminEmail := flag.String("admin-email", os.Getenv("CABINET_ADMIN_EMAIL"), "email первого администратора")
