@@ -60,6 +60,7 @@ func NewServer(store *FileStore, base string) (*Server, error) {
 		"analyzerAbout": AnalyzerAbout,
 		"base":          func(p string) string { return filepath.Base(p) },
 		"endpoint":      endpoint,
+		"curl":          curlCommand,
 		"codeURL":       codeURL,
 		"why":           func(f sarif.Finding) string { w, _ := Explain(f); return w },
 		"fix":           func(f sarif.Finding) string { _, x := Explain(f); return x },
@@ -721,6 +722,55 @@ func endpoint(e *sarif.Evidence) string {
 		return p
 	}
 	return e.Method + " " + p
+}
+
+// curlCommand собирает команду для воспроизведения находки руками:
+// тестировщику нужен готовый запрос, а не описание «сходите на ручку».
+func curlCommand(e *sarif.Evidence) string {
+	if e == nil || e.URL == "" {
+		return ""
+	}
+	method := e.Method
+	if method == "" {
+		method = http.MethodGet
+	}
+	parts := []string{"curl -sS -i -X " + method + " " + shellArg(e.URL)}
+	keys := make([]string, 0, len(e.RequestHeaders))
+	for k := range e.RequestHeaders {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		parts = append(parts, "-H "+shellArg(k+": "+e.RequestHeaders[k]))
+	}
+	if e.RequestBody != "" {
+		parts = append(parts, "--data-raw "+shellArg(e.RequestBody))
+	}
+	return strings.Join(parts, " \\\n  ")
+}
+
+// shellArg цитирует аргумент двойными кавычками, оставляя ${VAR}
+// подстановкой: тестировщик подставит свой токен. Остальные «$» — литералы.
+func shellArg(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; c {
+		case '\\', '"', '`':
+			b.WriteByte('\\')
+			b.WriteByte(c)
+		case '$':
+			if i+1 < len(s) && s[i+1] == '{' {
+				b.WriteByte('$')
+				continue
+			}
+			b.WriteString(`\$`)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }
 
 func displayRepo(repo string) string {
