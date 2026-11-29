@@ -84,7 +84,7 @@ func main() {
 }
 
 // initVariant выбирает набор уязвимостей: DEMO_VULNS (comma, all, none) или
-// случайные 2–4 из пяти; seed из DEMO_SEED или текущего времени. Ключ
+// случайные 2–4 из набора; seed из DEMO_SEED или текущего времени. Ключ
 // пишется в DEMO_GROUND_TRUTH (по умолчанию ground-truth.json).
 func initVariant() {
 	variantSeed = time.Now().UnixNano()
