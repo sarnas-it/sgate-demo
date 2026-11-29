@@ -54,9 +54,10 @@ func main() {
 	noCache := flag.Bool("no-cache", false, "не использовать кэш")
 	recordDir := flag.String("record", "", "сохранить запуск в хранилище результатов (ГОСТ 8.8)")
 	marksPath := flag.String("markings", "", "файл разметки предупреждений (ГОСТ 5.5, 8.6)")
+	commitOverride := flag.String("commit", "", "ревизия для метаданных, если каталог не git (например, собранный корпус)")
 	flag.Parse()
 
-	code, err := run(*repo, *cfgPath, *format, *block, *list, *keep, *verbose, *baselinePath, *writeBaseline, *baseRef, *headRef, *cacheDir, *noCache, *recordDir, *marksPath)
+	code, err := run(*repo, *cfgPath, *format, *block, *list, *keep, *verbose, *baselinePath, *writeBaseline, *baseRef, *headRef, *cacheDir, *noCache, *recordDir, *marksPath, *commitOverride)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "sgate:", err)
 		if code == 0 {
@@ -181,7 +182,7 @@ func requiresPresent(repo string, requires []string) bool {
 	return true
 }
 
-func run(repo, cfgPath, format, block string, list, keep, verbose bool, baselinePath, writeBaseline, baseRef, headRef, cacheDir string, noCache bool, recordDir, marksPath string) (int, error) {
+func run(repo, cfgPath, format, block string, list, keep, verbose bool, baselinePath, writeBaseline, baseRef, headRef, cacheDir string, noCache bool, recordDir, marksPath, commitOverride string) (int, error) {
 	started := time.Now()
 	repoAbs, err := filepath.Abs(repo)
 	if err != nil {
@@ -234,6 +235,11 @@ func run(repo, cfgPath, format, block string, list, keep, verbose bool, baseline
 	user := fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
 	configDir := filepath.Dir(cfgAbs)
 	commit, clean := repoCommit(repoAbs)
+	if commitOverride != "" {
+		// Каталог собран из другого репозитория (корпус, распакованный архив):
+		// git-ревизии в нём нет, но для отчёта и ссылок на код она нужна.
+		commit, clean = commitOverride, false
+	}
 	if noCache {
 		cacheDir = ""
 	}

@@ -511,3 +511,51 @@ func sha256Hex(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
 }
+
+// SaveSCA сохраняет последний отчёт Deps по проекту (перезаписывает прежний).
+func (s *FileStore) SaveSCA(projectID string, raw []byte) (SCAReport, error) {
+	if !projectIDRe.MatchString(projectID) {
+		return SCAReport{}, fmt.Errorf("%w: проект", ErrInvalid)
+	}
+	var rep SCAReport
+	if err := json.Unmarshal(raw, &rep); err != nil {
+		return SCAReport{}, fmt.Errorf("отчёт Deps: %w", err)
+	}
+	rep.Project = projectID
+	rep.Updated = time.Now().UTC()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.repoLocked(projectID); !ok {
+		return SCAReport{}, ErrNotFound
+	}
+	dir := filepath.Join(s.dir, "sca")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return SCAReport{}, err
+	}
+	out, err := json.MarshalIndent(rep, "", "  ")
+	if err != nil {
+		return SCAReport{}, err
+	}
+	path := filepath.Join(dir, projectID+".json")
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(out, '\n'), 0o640); err != nil {
+		return SCAReport{}, err
+	}
+	return rep, os.Rename(tmp, path)
+}
+
+// SCA читает последний отчёт Deps по проекту.
+func (s *FileStore) SCA(projectID string) (SCAReport, bool) {
+	if !projectIDRe.MatchString(projectID) {
+		return SCAReport{}, false
+	}
+	raw, err := os.ReadFile(filepath.Join(s.dir, "sca", projectID+".json"))
+	if err != nil {
+		return SCAReport{}, false
+	}
+	var rep SCAReport
+	if err := json.Unmarshal(raw, &rep); err != nil {
+		return SCAReport{}, false
+	}
+	return rep, true
+}
