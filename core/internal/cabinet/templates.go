@@ -71,10 +71,10 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 {{if .User}}<header>
 <span class="brand">SGATE</span>
 <a href="{{url "/"}}">запуски</a>
-{{if .IsAdmin}}<a href="{{url "/projects"}}">проекты</a><a href="{{url "/admin/users"}}">пользователи</a>{{end}}
+{{if .IsAdmin}}<a href="{{url "/projects"}}">проекты</a><a href="{{url "/admin/users"}}">пользователи</a><a href="{{url "/admin/audit"}}">журнал</a>{{end}}
 <span class="spacer"></span>
-<span class="muted">{{.User.Email}}</span>
-<form method="post" action="{{url "/logout"}}"><button type="submit">выход</button></form>
+<a href="{{url "/account"}}">{{.User.Email}}</a>
+<form method="post" action="{{url "/logout"}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">выход</button></form>
 </header>{{end}}
 {{end}}
 
@@ -84,8 +84,9 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <main><div class="card login">
 <div class="brand">SGATE</div>
 <h1>Вход в кабинет</h1>
-{{if .Error}}<div class="failed">Неверный email или пароль.</div>{{end}}
+{{if .Error}}<div class="failed">{{if .Message}}{{.Message}}{{else}}Неверный email или пароль.{{end}}</div>{{end}}
 <form method="post" action="{{url "/login"}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
 <label>Email<input name="email" type="email" required autofocus></label>
 <label>Пароль<input name="password" type="password" required></label>
 <button class="primary" type="submit">Войти</button>
@@ -241,6 +242,7 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 {{if .Message}}<div class="msg">{{.Message}}</div>{{end}}
 {{if .NewToken}}<div class="token">Токен приёма запусков (показывается один раз):<br><code>{{.NewToken}}</code></div>{{end}}
 <form method="post" action="{{url "/projects"}}" class="stack">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
 <label>Название<input name="name" required placeholder="sgate-demo"></label>
 <label>Репозиторий<input name="repo" required placeholder="sarnas-it/sgate-demo"></label>
 <button class="primary" type="submit">Создать проект</button>
@@ -250,7 +252,7 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <tbody>
 {{range .Projects}}
 <tr><td>{{.Name}}</td><td><code>{{.Repo}}</code></td><td class="muted">{{date .CreatedAt}}</td>
-<td><form method="post" action="{{url "/projects/"}}{{.ID}}/rotate"><button type="submit">выпустить новый</button></form></td></tr>
+<td><form method="post" action="{{url "/projects/"}}{{.ID}}/rotate"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">выпустить новый</button></form></td></tr>
 {{end}}
 </tbody></table>
 </div>
@@ -262,8 +264,9 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <h1>Пользователи</h1>
 {{if .Message}}<div class="msg">{{.Message}}</div>{{end}}
 <form method="post" action="{{url "/admin/users"}}" class="stack">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
 <label>Email<input name="email" type="email" required></label>
-<label>Пароль<input name="password" type="password" required minlength="8"></label>
+<label>Пароль<input name="password" type="password" required minlength="12" placeholder="мин. 12 символов"></label>
 <label>Роль<select name="role"><option value="viewer">viewer</option><option value="admin">admin</option></select></label>
 <div class="checkboxes">{{range .Projects}}<label><input type="checkbox" name="projects" value="{{.ID}}">{{.Name}}</label>{{end}}</div>
 <button class="primary" type="submit">Создать</button>
@@ -284,6 +287,7 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <div class="card">
 <h1>Проекты: {{.Target.Email}}</h1>
 <form method="post" action="{{url "/admin/users/"}}{{.Target.ID}}/projects">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
 <div class="checkboxes">{{range .Projects}}<label><input type="checkbox" name="projects" value="{{.ID}}" {{if hasProject $.Target.Projects .ID}}checked{{end}}>{{.Name}}</label>{{end}}</div>
 <p><button class="primary" type="submit">Сохранить</button> <a href="{{url "/admin/users"}}">назад</a></p>
 </form>
@@ -456,5 +460,48 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 </tbody></table>
 </div>
 {{end}}
+</main>{{template "foot"}}{{end}}
+
+{{define "account"}}{{template "head" .}}
+<main>
+<div class="card">
+<h1>Аккаунт</h1>
+<div class="legend">{{.User.Email}}{{- if .User.Role}} · роль {{.User.Role}}{{end}}</div>
+{{if .Message}}<div class="msg">{{.Message}}</div>{{end}}
+{{if .Error}}<div class="failed">{{.Error}}</div>{{end}}
+<h2>Смена пароля</h2>
+<form method="post" action="{{url "/account/password"}}" class="stack">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>Текущий пароль<input name="current" type="password" required autocomplete="current-password"></label>
+<label>Новый пароль<input name="new" type="password" required minlength="{{.MinLen}}" autocomplete="new-password" placeholder="мин. {{.MinLen}} символов"></label>
+<label>Повторите<input name="confirm" type="password" required minlength="{{.MinLen}}" autocomplete="new-password"></label>
+<button class="primary" type="submit">Изменить пароль</button>
+</form>
+<div class="legend">После смены остальные сеансы этого пользователя завершаются.</div>
+</div>
+</main>{{template "foot"}}{{end}}
+
+{{define "audit"}}{{template "head" .}}
+<main>
+<div class="card">
+<h1>Журнал действий</h1>
+<div class="legend">Последние 200 записей из <code>{{.Path}}</code>: вход, выход, проекты, токены, пользователи, пароли.</div>
+{{if .Entries}}
+<table>
+<thead><tr><th>Когда</th><th>Кто</th><th>Адрес</th><th>Действие</th><th>Объект</th><th>Результат</th></tr></thead>
+<tbody>
+{{range .Entries}}
+<tr>
+<td class="muted">{{date .Time}}</td>
+<td>{{if .Actor}}{{.Actor}}{{else}}<span class="muted">—</span>{{end}}</td>
+<td class="muted">{{.IP}}</td>
+<td><code>{{.Action}}</code></td>
+<td class="muted">{{if .Target}}{{.Target}}{{else}}—{{end}}</td>
+<td class="muted">{{if .Result}}{{.Result}}{{else}}—{{end}}</td>
+</tr>
+{{end}}
+</tbody></table>
+{{else}}<div class="empty">Записей пока нет.</div>{{end}}
+</div>
 </main>{{template "foot"}}{{end}}
 `

@@ -82,6 +82,22 @@ var (
 	passwordCost = bcrypt.DefaultCost
 )
 
+// MinPasswordLen — минимальная длина пароля кабинета. 12 — нижняя граница
+// для «промышленного» пароля: от перебора по словарю защищает длина.
+const MinPasswordLen = 12
+
+// ValidatePassword проверяет политику пароля.
+func ValidatePassword(password string) error {
+	if len([]rune(password)) < MinPasswordLen {
+		return fmt.Errorf("%w: пароль короче %d символов", ErrInvalid, MinPasswordLen)
+	}
+	// bcrypt принимает не больше 72 байт и молча обрезает — это опасно.
+	if len(password) > 72 {
+		return fmt.Errorf("%w: пароль длиннее 72 байт", ErrInvalid)
+	}
+	return nil
+}
+
 // NewFileStore открывает (или создаёт) хранилище.
 func NewFileStore(dir string) (*FileStore, error) {
 	if dir == "" {
@@ -127,8 +143,11 @@ func (s *FileStore) BootstrapAdmin(email, password string) (User, error) {
 	if len(s.st.Users) > 0 {
 		return User{}, nil
 	}
-	if strings.TrimSpace(email) == "" || len(password) < 8 {
-		return User{}, fmt.Errorf("cabinet: нужны CABINET_ADMIN_EMAIL и CABINET_ADMIN_PASSWORD (мин. 8 символов)")
+	if strings.TrimSpace(email) == "" {
+		return User{}, fmt.Errorf("cabinet: нужен CABINET_ADMIN_EMAIL")
+	}
+	if err := ValidatePassword(password); err != nil {
+		return User{}, fmt.Errorf("cabinet: CABINET_ADMIN_PASSWORD: %w", err)
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), passwordCost)
 	if err != nil {
@@ -176,6 +195,44 @@ func (s *FileStore) CreateSession(userID string) (string, error) {
 	}
 	return token, nil
 }
+
+// ChangePassword меняет пароль, проверив текущий. Все прочие сессии
+// пользователя становятся недействительными: смена пароля должна выкидывать
+// того, кто мог успеть войти со старым.
+func (s *FileStore) ChangePassword(userID, current, next, keepSession string) error {
+	if err := ValidatePassword(next); err != nil {
+		return err
+	}
+	if current == next {
+		return fmt.Errorf("%w: новый пароль совпадает с текущим", ErrInvalid)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.st.Users {
+		if s.st.Users[i].ID != userID {
+			continue
+		}
+		if bcrypt.CompareHashAndPassword([]byte(s.st.Users[i].PasswordHash), []byte(current)) != nil {
+			return ErrUnauthorized
+		}
+		hash, err := bcrypt.GenerateFromPassword([]byte(next), passwordCost)
+		if err != nil {
+			return err
+		}
+		s.st.Users[i].PasswordHash = string(hash)
+		keep := sha256Hex(keepSession)
+		for key, sess := range s.st.Sessions {
+			if sess.UserID == userID && key != keep {
+				delete(s.st.Sessions, key)
+			}
+		}
+		return s.persistLocked()
+	}
+	return ErrNotFound
+}
+
+// Dir — каталог данных (для журнала и бэкапа).
+func (s *FileStore) Dir() string { return s.dir }
 
 // SessionUser возвращает пользователя по токену сессии.
 func (s *FileStore) SessionUser(token string) (User, bool) {
@@ -317,8 +374,11 @@ func (s *FileStore) ListUsers() []User {
 func (s *FileStore) CreateUser(email, password, role string, projects []string) (User, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	role = strings.TrimSpace(role)
-	if !strings.Contains(email, "@") || len(password) < 8 {
-		return User{}, fmt.Errorf("%w: email и пароль (мин. 8 символов)", ErrInvalid)
+	if !strings.Contains(email, "@") {
+		return User{}, fmt.Errorf("%w: нужен корректный email", ErrInvalid)
+	}
+	if err := ValidatePassword(password); err != nil {
+		return User{}, err
 	}
 	if role != "admin" && role != "viewer" {
 		return User{}, fmt.Errorf("%w: роль admin или viewer", ErrInvalid)

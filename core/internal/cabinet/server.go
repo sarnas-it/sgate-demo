@@ -1,6 +1,7 @@
 package cabinet
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -26,6 +28,8 @@ type Server struct {
 	store *FileStore
 	tmpl  *template.Template
 	base  string
+	guard *loginGuard
+	audit *auditLog
 }
 
 func normalizeBase(base string) string {
@@ -79,7 +83,27 @@ func NewServer(store *FileStore, base string) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cabinet: шаблоны: %w", err)
 	}
-	return &Server{store: store, tmpl: t, base: base}, nil
+	return &Server{
+		store: store, tmpl: t, base: base,
+		guard: newLoginGuard(envInt("SGATE_LOGIN_MAX", 10), envDuration("SGATE_LOGIN_WINDOW", 15*time.Minute)),
+		audit: newAuditLog(store.Dir()),
+	}, nil
+}
+
+// envInt читает целое из окружения, иначе — значение по умолчанию.
+func envInt(name string, def int) int {
+	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv(name))); err == nil && v > 0 {
+		return v
+	}
+	return def
+}
+
+// envDuration читает длительность из окружения.
+func envDuration(name string, def time.Duration) time.Duration {
+	if v, err := time.ParseDuration(strings.TrimSpace(os.Getenv(name))); err == nil && v > 0 {
+		return v
+	}
+	return def
 }
 
 // Handler возвращает маршруты.
@@ -90,8 +114,8 @@ func (s *Server) Handler() http.Handler {
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
 	mux.HandleFunc("GET /login", s.handleLoginPage)
-	mux.HandleFunc("POST /login", s.handleLogin)
-	mux.HandleFunc("POST /logout", s.handleLogout)
+	mux.HandleFunc("POST /login", s.post(s.handleLogin))
+	mux.HandleFunc("POST /logout", s.post(s.handleLogout))
 
 	mux.HandleFunc("GET /", s.handleIndex)
 	mux.HandleFunc("GET /runs/{id}", s.handleRunPage)
@@ -100,13 +124,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /projects", s.handleProjects)
 	mux.HandleFunc("GET /projects/{id}", s.handleProjectPage)
 	mux.HandleFunc("GET /projects/{id}/checklist.md", s.handleProjectChecklist)
-	mux.HandleFunc("POST /projects", s.handleCreateProject)
-	mux.HandleFunc("POST /projects/{id}/rotate", s.handleRotate)
+	mux.HandleFunc("POST /projects", s.post(s.handleCreateProject))
+	mux.HandleFunc("POST /projects/{id}/rotate", s.post(s.handleRotate))
 
 	mux.HandleFunc("GET /admin/users", s.handleUsers)
-	mux.HandleFunc("POST /admin/users", s.handleCreateUser)
+	mux.HandleFunc("POST /admin/users", s.post(s.handleCreateUser))
 	mux.HandleFunc("GET /admin/users/{id}", s.handleUserProjects)
-	mux.HandleFunc("POST /admin/users/{id}/projects", s.handleSetUserProjects)
+	mux.HandleFunc("POST /admin/users/{id}/projects", s.post(s.handleSetUserProjects))
+	mux.HandleFunc("GET /admin/audit", s.handleAudit)
+
+	mux.HandleFunc("GET /account", s.handleAccount)
+	mux.HandleFunc("POST /account/password", s.post(s.handleChangePassword))
 
 	mux.HandleFunc("POST /api/v1/runs", s.handleIngest)
 	mux.HandleFunc("POST /api/v1/sca", s.handleSCAIngest)
@@ -151,12 +179,55 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (User, boo
 	return u, true
 }
 
+const csrfCookie = "sgate_csrf"
+
+// csrfToken возвращает токен формы. Он лежит в HttpOnly-cookie и в скрытом
+// поле: чужая страница не может прочитать cookie, поэтому не соберёт пару.
+func (s *Server) csrfToken(w http.ResponseWriter, r *http.Request) string {
+	if c, err := r.Cookie(csrfCookie); err == nil && len(c.Value) >= 32 {
+		return c.Value
+	}
+	token := randomToken(24)
+	http.SetCookie(w, &http.Cookie{
+		Name: csrfCookie, Value: token, Path: s.cookiePath(),
+		MaxAge: int((12 * time.Hour).Seconds()), HttpOnly: true,
+		SameSite: http.SameSiteLaxMode, Secure: s.secureRequest(r),
+	})
+	return token
+}
+
+// csrfOK проверяет пару «cookie + поле формы».
+func (s *Server) csrfOK(r *http.Request) bool {
+	c, err := r.Cookie(csrfCookie)
+	if err != nil || c.Value == "" {
+		return false
+	}
+	if err := r.ParseForm(); err != nil {
+		return false
+	}
+	got := r.FormValue("csrf")
+	return subtle.ConstantTimeCompare([]byte(got), []byte(c.Value)) == 1
+}
+
+// post оборачивает изменяющий POST проверкой CSRF.
+func (s *Server) post(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		// Форма не должна превращаться в способ залить память.
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		if !s.csrfOK(r) {
+			http.Error(w, "форма устарела: обновите страницу и повторите", http.StatusForbidden)
+			return
+		}
+		h(w, r)
+	}
+}
+
 func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.currentUser(r); ok {
 		http.Redirect(w, r, s.base+"/", http.StatusSeeOther)
 		return
 	}
-	s.render(w, "login", map[string]any{"Title": "Вход", "Error": r.URL.Query().Get("error") != "", "IsAdmin": false})
+	s.render(w, r, "login", map[string]any{"Title": "Вход", "Error": r.URL.Query().Get("error") != "", "IsAdmin": false})
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -164,11 +235,28 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}
-	u, err := s.store.Authenticate(r.FormValue("email"), r.FormValue("password"))
+	email := strings.TrimSpace(r.FormValue("email"))
+	ip := clientIP(r)
+	// Перебор: после N неудач ключ (адрес или учётка) закрыт на окно.
+	if wait, blocked := s.guard.Blocked(ip, email); blocked {
+		s.audit.Add(AuditEntry{Actor: email, IP: ip, Action: "login.blocked", Result: "429"})
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusTooManyRequests)
+		s.render(w, r, "login", map[string]any{
+			"Title": "Вход", "Error": true, "IsAdmin": false,
+			"Message": "Слишком много попыток входа. Повторите через " + humanWait(wait) + ".",
+		})
+		return
+	}
+	u, err := s.store.Authenticate(email, r.FormValue("password"))
 	if err != nil {
+		s.guard.Fail(ip, email)
+		s.audit.Add(AuditEntry{Actor: email, IP: ip, Action: "login.failure", Result: "401"})
 		http.Redirect(w, r, s.base+"/login?error=1", http.StatusSeeOther)
 		return
 	}
+	s.guard.Reset(ip, email)
 	token, err := s.store.CreateSession(u.ID)
 	if err != nil {
 		http.Error(w, "session", http.StatusInternalServerError)
@@ -183,11 +271,32 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 		Secure:   s.secureRequest(r),
 	})
+	s.audit.Add(AuditEntry{Actor: u.Email, IP: ip, Action: "login.success", Result: "200"})
 	http.Redirect(w, r, s.base+"/", http.StatusSeeOther)
+}
+
+// humanWait — «15 минут» вместо «900s».
+func humanWait(d time.Duration) string {
+	d = d.Round(time.Minute)
+	if d < time.Minute {
+		return "минуту"
+	}
+	m := int(d / time.Minute)
+	switch {
+	case m%10 == 1 && m%100 != 11:
+		return strconv.Itoa(m) + " минуту"
+	case m%10 >= 2 && m%10 <= 4 && (m%100 < 12 || m%100 > 14):
+		return strconv.Itoa(m) + " минуты"
+	default:
+		return strconv.Itoa(m) + " минут"
+	}
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
+		if u, ok := s.store.SessionUser(c.Value); ok {
+			s.audit.Add(AuditEntry{Actor: u.Email, IP: clientIP(r), Action: "logout", Result: "200"})
+		}
 		s.store.DeleteSession(c.Value)
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -239,7 +348,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 			sca = append(sca, st)
 		}
 	}
-	s.render(w, "index", map[string]any{
+	s.render(w, r, "index", map[string]any{
 		"Title": "Запуски SGATE", "User": u, "Runs": sums, "SCA": sca,
 		"IsAdmin": u.Role == "admin",
 	})
@@ -271,7 +380,7 @@ func (s *Server) handleRunPage(w http.ResponseWriter, r *http.Request) {
 		otherRuns = append(otherRuns, summarize(o, map[string]Project{project.ID: project}))
 	}
 	findings := sortedFindings(run.Findings)
-	s.render(w, "run", map[string]any{
+	s.render(w, r, "run", map[string]any{
 		"Title":     project.Name + " · " + run.Meta.ID,
 		"User":      u,
 		"Run":       run,
@@ -293,11 +402,11 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.renderProjects(w, u, "", "")
+	s.renderProjects(w, r, u, "", "")
 }
 
-func (s *Server) renderProjects(w http.ResponseWriter, u User, newToken, message string) {
-	s.render(w, "projects", map[string]any{
+func (s *Server) renderProjects(w http.ResponseWriter, r *http.Request, u User, newToken, message string) {
+	s.render(w, r, "projects", map[string]any{
 		"Title": "Проекты", "User": u, "IsAdmin": true,
 		"Projects": s.store.ListProjects(), "NewToken": newToken, "Message": message,
 	})
@@ -314,10 +423,11 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	p, token, err := s.store.CreateProject(r.FormValue("name"), r.FormValue("repo"))
 	if err != nil {
-		s.renderProjects(w, u, "", err.Error())
+		s.renderProjects(w, r, u, "", err.Error())
 		return
 	}
-	s.renderProjects(w, u, token, "Проект создан: "+p.Name+". Токен показывается один раз.")
+	s.audit.Add(AuditEntry{Actor: u.Email, IP: clientIP(r), Action: "project.create", Target: p.Name, Result: "ok"})
+	s.renderProjects(w, r, u, token, "Проект создан: "+p.Name+". Токен показывается один раз.")
 }
 
 func (s *Server) handleRotate(w http.ResponseWriter, r *http.Request) {
@@ -327,10 +437,11 @@ func (s *Server) handleRotate(w http.ResponseWriter, r *http.Request) {
 	}
 	token, err := s.store.RotateToken(r.PathValue("id"))
 	if err != nil {
-		s.renderProjects(w, u, "", err.Error())
+		s.renderProjects(w, r, u, "", err.Error())
 		return
 	}
-	s.renderProjects(w, u, token, "Токен обновлён; старый больше не принимает запуски.")
+	s.audit.Add(AuditEntry{Actor: u.Email, IP: clientIP(r), Action: "project.rotate", Target: r.PathValue("id"), Result: "ok"})
+	s.renderProjects(w, r, u, token, "Токен обновлён; старый больше не принимает запуски.")
 }
 
 func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
@@ -338,11 +449,11 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.renderUsers(w, u, "")
+	s.renderUsers(w, r, u, "")
 }
 
-func (s *Server) renderUsers(w http.ResponseWriter, u User, message string) {
-	s.render(w, "users", map[string]any{
+func (s *Server) renderUsers(w http.ResponseWriter, r *http.Request, u User, message string) {
+	s.render(w, r, "users", map[string]any{
 		"Title": "Пользователи", "User": u, "IsAdmin": true,
 		"Users": s.store.ListUsers(), "Projects": s.store.ListProjects(), "Message": message,
 	})
@@ -360,10 +471,11 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	_, err := s.store.CreateUser(r.FormValue("email"), r.FormValue("password"),
 		r.FormValue("role"), r.Form["projects"])
 	if err != nil {
-		s.renderUsers(w, u, err.Error())
+		s.renderUsers(w, r, u, err.Error())
 		return
 	}
-	s.renderUsers(w, u, "Пользователь создан.")
+	s.audit.Add(AuditEntry{Actor: u.Email, IP: clientIP(r), Action: "user.create", Target: strings.ToLower(strings.TrimSpace(r.FormValue("email"))), Result: "ok"})
+	s.renderUsers(w, r, u, "Пользователь создан.")
 }
 
 func (s *Server) handleUserProjects(w http.ResponseWriter, r *http.Request) {
@@ -392,8 +504,9 @@ func (s *Server) handleUserProjects(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		s.audit.Add(AuditEntry{Actor: u.Email, IP: clientIP(r), Action: "user.projects", Target: target.Email, Result: "ok"})
 	}
-	s.render(w, "user", map[string]any{
+	s.render(w, r, "user", map[string]any{
 		"Title": "Проекты пользователя", "User": u, "IsAdmin": true,
 		"Target": target, "Projects": s.store.ListProjects(),
 	})
@@ -535,7 +648,7 @@ func (s *Server) handleProjectPage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	s.render(w, "project", map[string]any{
+	s.render(w, r, "project", map[string]any{
 		"Title": project.Name, "User": u, "IsAdmin": u.Role == "admin",
 		"Project": project, "Runs": sums,
 		"HasSCA": hasSCA, "SCA": sca, "SCAStats": scaStats, "SCARows": scaRows(sca),
@@ -577,6 +690,67 @@ func (s *Server) handleProjectChecklist(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
+// handleAccount — страница смены пароля.
+func (s *Server) handleAccount(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	s.renderAccount(w, r, u, "", "")
+}
+
+func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, u User, message, errText string) {
+	s.render(w, r, "account", map[string]any{
+		"Title": "Аккаунт", "User": u, "IsAdmin": u.Role == "admin",
+		"Message": message, "Error": errText, "MinLen": MinPasswordLen,
+	})
+}
+
+func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	current := r.FormValue("current")
+	next := r.FormValue("new")
+	confirm := r.FormValue("confirm")
+	if next != confirm {
+		s.renderAccount(w, r, u, "", "Новый пароль и подтверждение не совпадают.")
+		return
+	}
+	var keep string
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		keep = c.Value
+	}
+	if err := s.store.ChangePassword(u.ID, current, next, keep); err != nil {
+		s.audit.Add(AuditEntry{Actor: u.Email, IP: clientIP(r), Action: "password.change", Result: err.Error()})
+		msg := err.Error()
+		if errors.Is(err, ErrUnauthorized) {
+			msg = "Текущий пароль неверен."
+		}
+		s.renderAccount(w, r, u, "", msg)
+		return
+	}
+	s.audit.Add(AuditEntry{Actor: u.Email, IP: clientIP(r), Action: "password.change", Result: "ok"})
+	s.renderAccount(w, r, u, "Пароль изменён. Остальные сеансы завершены.", "")
+}
+
+// handleAudit — журнал действий для администратора.
+func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	s.render(w, r, "audit", map[string]any{
+		"Title": "Журнал действий", "User": u, "IsAdmin": true,
+		"Entries": s.audit.Tail(200), "Path": s.audit.Path(),
+	})
+}
+
 func (s *Server) handleSCAPage(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.requireUser(w, r)
 	if !ok {
@@ -602,7 +776,7 @@ func (s *Server) handleSCAPage(w http.ResponseWriter, r *http.Request) {
 	rows := scaRows(rep)
 	st := rep.Stats()
 	st.ProjectID, st.Project = project.ID, project.Name
-	s.render(w, "sca", map[string]any{
+	s.render(w, r, "sca", map[string]any{
 		"Title": project.Name + " · зависимости", "User": u, "IsAdmin": u.Role == "admin",
 		"Project": project, "Report": rep, "Stats": st, "Rows": rows,
 	})
@@ -687,7 +861,12 @@ func (s *Server) handleGetAPI(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(run)
 }
 
-func (s *Server) render(w http.ResponseWriter, name string, data any) {
+func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, data any) {
+	if m, ok := data.(map[string]any); ok {
+		if _, exists := m["CSRF"]; !exists {
+			m["CSRF"] = s.csrfToken(w, r)
+		}
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := s.tmpl.ExecuteTemplate(w, name, data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

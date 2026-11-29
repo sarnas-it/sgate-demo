@@ -8,6 +8,9 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -27,7 +30,7 @@ func setupEnv(t *testing.T) *testEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.BootstrapAdmin("admin@example.com", "admin-pass"); err != nil {
+	if _, err := store.BootstrapAdmin("admin@example.com", "admin-pass-12"); err != nil {
 		t.Fatal(err)
 	}
 	pa, tokenA, err := store.CreateProject("Alpha", "github.com/acme/a")
@@ -44,7 +47,7 @@ func setupEnv(t *testing.T) *testEnv {
 	if _, err := store.SaveRun(pb.ID, sampleRun("run-b")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateUser("viewer@example.com", "viewer-pass", "viewer", []string{pa.ID}); err != nil {
+	if _, err := store.CreateUser("viewer@example.com", "viewer-pass-12", "viewer", []string{pa.ID}); err != nil {
 		t.Fatal(err)
 	}
 	srv, err := NewServer(store, "")
@@ -56,14 +59,41 @@ func setupEnv(t *testing.T) *testEnv {
 	return &testEnv{ts: ts, store: store, pa: pa, pb: pb, tokenA: tokenA}
 }
 
+var csrfRe = regexp.MustCompile(`name="csrf" value="([^"]+)"`)
+
+// loginPage открывает форму входа и возвращает токен CSRF.
+func loginPage(t *testing.T, c *http.Client, base string) string {
+	t.Helper()
+	resp, err := c.Get(base + "/login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	m := csrfRe.FindStringSubmatch(string(body))
+	if m == nil {
+		t.Fatalf("на странице входа нет csrf-токена:\n%s", body)
+	}
+	return m[1]
+}
+
+func postLogin(t *testing.T, c *http.Client, base, email, password string) *http.Response {
+	t.Helper()
+	csrf := loginPage(t, c, base)
+	resp, err := c.PostForm(base+"/login", url.Values{
+		"email": {email}, "password": {password}, "csrf": {csrf},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
+
 func login(t *testing.T, ts *httptest.Server, email, password string) *http.Client {
 	t.Helper()
 	jar, _ := cookiejar.New(nil)
 	c := &http.Client{Jar: jar}
-	resp, err := c.PostForm(ts.URL+"/login", url.Values{"email": {email}, "password": {password}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	resp := postLogin(t, c, ts.URL, email, password)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || !strings.HasSuffix(resp.Request.URL.Path, "/") {
 		t.Fatalf("вход %s: код %d, url %s", email, resp.StatusCode, resp.Request.URL.Path)
@@ -99,7 +129,7 @@ func TestUnauthenticatedRedirectsToLogin(t *testing.T) {
 
 func TestAdminSeesAllRuns(t *testing.T) {
 	env := setupEnv(t)
-	c := login(t, env.ts, "admin@example.com", "admin-pass")
+	c := login(t, env.ts, "admin@example.com", "admin-pass-12")
 	code, body := fetch(t, c, env.ts.URL+"/")
 	if code != http.StatusOK {
 		t.Fatalf("код %d", code)
@@ -113,7 +143,7 @@ func TestAdminSeesAllRuns(t *testing.T) {
 
 func TestViewerIsolation(t *testing.T) {
 	env := setupEnv(t)
-	c := login(t, env.ts, "viewer@example.com", "viewer-pass")
+	c := login(t, env.ts, "viewer@example.com", "viewer-pass-12")
 	code, body := fetch(t, c, env.ts.URL+"/")
 	if code != http.StatusOK {
 		t.Fatalf("код %d", code)
@@ -177,7 +207,7 @@ func TestBasePathLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin, err := store.BootstrapAdmin("admin@example.com", "admin-pass")
+	admin, err := store.BootstrapAdmin("admin@example.com", "admin-pass-12")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +245,7 @@ func TestBasePathLinks(t *testing.T) {
 
 func TestViewerAPISeesOnlyOwnProject(t *testing.T) {
 	env := setupEnv(t)
-	c := login(t, env.ts, "viewer@example.com", "viewer-pass")
+	c := login(t, env.ts, "viewer@example.com", "viewer-pass-12")
 	code, body := fetch(t, c, env.ts.URL+"/api/v1/runs")
 	if code != http.StatusOK {
 		t.Fatalf("код %d", code)
@@ -232,7 +262,7 @@ func TestRunPageHumanReadable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin, err := store.BootstrapAdmin("admin@example.com", "admin-pass")
+	admin, err := store.BootstrapAdmin("admin@example.com", "admin-pass-12")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +324,7 @@ func TestSCAIngestAndPage(t *testing.T) {
 		t.Fatalf("ingest SCA: код %d", resp.StatusCode)
 	}
 
-	c := login(t, env.ts, "admin@example.com", "admin-pass")
+	c := login(t, env.ts, "admin@example.com", "admin-pass-12")
 	code, body := fetch(t, c, env.ts.URL+"/")
 	if code != http.StatusOK || !strings.Contains(body, "Уязвимые зависимости") {
 		t.Fatalf("на главной нет блока зависимостей: код %d", code)
@@ -324,10 +354,10 @@ func TestSCAIngestAndPage(t *testing.T) {
 	}
 
 	// viewer без этого проекта не видит отчёт.
-	if _, err := env.store.CreateUser("other@example.com", "other-pass", "viewer", []string{env.pb.ID}); err != nil {
+	if _, err := env.store.CreateUser("other@example.com", "other-pass-12", "viewer", []string{env.pb.ID}); err != nil {
 		t.Fatal(err)
 	}
-	vc := login(t, env.ts, "other@example.com", "other-pass")
+	vc := login(t, env.ts, "other@example.com", "other-pass-12")
 	if code, _ := fetch(t, vc, env.ts.URL+"/sca/"+env.pa.ID); code != http.StatusNotFound {
 		t.Errorf("чужой SCA: код %d, ожидался 404", code)
 	}
@@ -350,7 +380,7 @@ func TestProjectPageWithSCAAndDAST(t *testing.T) {
 		t.Fatalf("DAST ingest: %v %v", err, resp.StatusCode)
 	}
 
-	c := login(t, env.ts, "admin@example.com", "admin-pass")
+	c := login(t, env.ts, "admin@example.com", "admin-pass-12")
 	code, page := fetch(t, c, env.ts.URL+"/projects/"+env.pa.ID)
 	if code != http.StatusOK {
 		t.Fatalf("страница проекта: код %d", code)
@@ -379,10 +409,10 @@ func TestProjectPageWithSCAAndDAST(t *testing.T) {
 		}
 	}
 	// Чужой проект чек-лист не отдаёт.
-	if _, err := env.store.CreateUser("third@example.com", "third-pass", "viewer", []string{env.pb.ID}); err != nil {
+	if _, err := env.store.CreateUser("third@example.com", "third-pass-12", "viewer", []string{env.pb.ID}); err != nil {
 		t.Fatal(err)
 	}
-	tc := login(t, env.ts, "third@example.com", "third-pass")
+	tc := login(t, env.ts, "third@example.com", "third-pass-12")
 	if code, _ := fetch(t, tc, env.ts.URL+"/projects/"+env.pa.ID+"/checklist.md"); code != http.StatusNotFound {
 		t.Errorf("чужой чек-лист: код %d, ожидался 404", code)
 	}
@@ -416,5 +446,116 @@ func TestCurlCommand(t *testing.T) {
 	}
 	if got := curlCommand(nil); got != "" {
 		t.Errorf("без evidence команды быть не должно: %q", got)
+	}
+}
+
+// Без CSRF-токена изменяющий POST не проходит: форма с чужого сайта не
+// соберёт пару «cookie + поле».
+func TestCSRFRequired(t *testing.T) {
+	env := setupEnv(t)
+	resp, err := http.PostForm(env.ts.URL+"/login", url.Values{
+		"email": {"admin@example.com"}, "password": {"admin-pass-12"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("POST без csrf: код %d, ожидался 403", resp.StatusCode)
+	}
+}
+
+// После N неудач вход закрывается даже с верным паролем — перебор словарём
+// не должен работать.
+func TestLoginRateLimit(t *testing.T) {
+	t.Setenv("SGATE_LOGIN_MAX", "3")
+	t.Setenv("SGATE_LOGIN_WINDOW", "2m")
+	env := setupEnv(t)
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+	for i := 0; i < 3; i++ {
+		resp := postLogin(t, c, env.ts.URL, "admin@example.com", "wrong-password")
+		resp.Body.Close()
+	}
+	resp := postLogin(t, c, env.ts.URL, "admin@example.com", "admin-pass-12")
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("после лимита: код %d, ожидался 429", resp.StatusCode)
+	}
+	if resp.Header.Get("Retry-After") == "" {
+		t.Error("нет Retry-After")
+	}
+}
+
+func TestChangePassword(t *testing.T) {
+	env := setupEnv(t)
+	c := login(t, env.ts, "admin@example.com", "admin-pass-12")
+	second := login(t, env.ts, "admin@example.com", "admin-pass-12")
+
+	_, page := fetch(t, c, env.ts.URL+"/account")
+	m := csrfRe.FindStringSubmatch(page)
+	if m == nil {
+		t.Fatal("на странице аккаунта нет csrf")
+	}
+	resp, err := c.PostForm(env.ts.URL+"/account/password", url.Values{
+		"csrf": {m[1]}, "current": {"admin-pass-12"},
+		"new": {"new-admin-pass-12"}, "confirm": {"new-admin-pass-12"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "Пароль изменён") {
+		t.Fatalf("смена пароля: код %d\n%s", resp.StatusCode, body)
+	}
+
+	// Второй сеанс со старым паролем больше не действует.
+	_, page = fetch(t, second, env.ts.URL+"/")
+	if !strings.Contains(page, "Вход в кабинет") {
+		t.Error("сеанс со старым паролем не завершён")
+	}
+	login(t, env.ts, "admin@example.com", "new-admin-pass-12")
+
+	// Короткий пароль отвергается политикой.
+	_, page = fetch(t, c, env.ts.URL+"/account")
+	m = csrfRe.FindStringSubmatch(page)
+	resp, err = c.PostForm(env.ts.URL+"/account/password", url.Values{
+		"csrf": {m[1]}, "current": {"new-admin-pass-12"}, "new": {"short"}, "confirm": {"short"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(body), "короче") {
+		t.Errorf("политика пароля не сработала:\n%s", body)
+	}
+}
+
+func TestAuditLog(t *testing.T) {
+	env := setupEnv(t)
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+	postLogin(t, c, env.ts.URL, "admin@example.com", "wrong-password").Body.Close()
+	postLogin(t, c, env.ts.URL, "admin@example.com", "admin-pass-12").Body.Close()
+
+	raw, err := os.ReadFile(filepath.Join(env.store.Dir(), "audit.log"))
+	if err != nil {
+		t.Fatalf("журнал не создан: %v", err)
+	}
+	for _, want := range []string{`"login.failure"`, `"login.success"`} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("в журнале нет %s", want)
+		}
+	}
+	if strings.Contains(string(raw), "admin-pass-12") || strings.Contains(string(raw), "wrong-password") {
+		t.Error("пароль попал в журнал")
+	}
+
+	admin := login(t, env.ts, "admin@example.com", "admin-pass-12")
+	code, page := fetch(t, admin, env.ts.URL+"/admin/audit")
+	if code != http.StatusOK || !strings.Contains(page, "Журнал действий") || !strings.Contains(page, "login.success") {
+		t.Fatalf("страница журнала: код %d", code)
 	}
 }
