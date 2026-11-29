@@ -109,6 +109,28 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <code>POST /api/v1/runs</code> с токеном проекта.</div>
 {{end}}
 </div>
+
+{{if .SCA}}
+<div class="card">
+<h2>Уязвимые зависимости</h2>
+<div class="legend">Результаты SCA (Deps) по последнему отчёту каждого проекта.</div>
+<table>
+<thead><tr><th>Проект</th><th>Проверено пакетов</th><th>Уязвимых</th><th>Критично</th><th>Высоких</th><th>Обновлён</th><th></th></tr></thead>
+<tbody>
+{{range .SCA}}
+<tr>
+<td>{{.Project}}</td>
+<td>{{.Checked}}</td>
+<td>{{.Packages}}</td>
+<td>{{if .Critical}}<span class="chip sev-crit">{{.Critical}}</span>{{else}}0{{end}}</td>
+<td>{{if .High}}<span class="chip sev-high">{{.High}}</span>{{else}}0{{end}}</td>
+<td class="muted">{{date .Updated}}</td>
+<td><a href="{{url "/sca/"}}{{.ProjectID}}">подробно</a></td>
+</tr>
+{{end}}
+</tbody></table>
+</div>
+{{end}}
 </main>{{template "foot"}}{{end}}
 
 {{define "run"}}{{template "head" .}}
@@ -215,6 +237,38 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <div class="checkboxes">{{range .Projects}}<label><input type="checkbox" name="projects" value="{{.ID}}" {{if hasProject $.Target.Projects .ID}}checked{{end}}>{{.Name}}</label>{{end}}</div>
 <p><button class="primary" type="submit">Сохранить</button> <a href="{{url "/admin/users"}}">назад</a></p>
 </form>
+</div>
+</main>{{template "foot"}}{{end}}
+
+{{define "sca"}}{{template "head" .}}
+<main>
+<div class="card">
+<h1>{{.Project.Name}} · зависимости</h1>
+<div class="legend">Уязвимые пакеты по последнему отчёту Deps. «Fixed» — версии, где уязвимость исправлена.</div>
+<div class="chips">
+<span class="chip sev-crit">критично {{.Stats.Critical}}</span>
+<span class="chip sev-high">высоких {{.Stats.High}}</span>
+<span class="chip sev-med">средних {{.Stats.Medium}}</span>
+<span class="chip sev-low">низких {{.Stats.Low}}</span>
+<span class="chip sev-info">проверено пакетов {{.Stats.Checked}}</span>
+</div>
+{{if .Rows}}
+<table>
+<thead><tr><th>Уровень</th><th>Пакет</th><th>Advisory</th><th>Что</th><th>Исправлено в</th></tr></thead>
+<tbody>
+{{range .Rows}}
+<tr>
+<td><span class="chip {{sevClass .Severity}}">{{sevLabel .Severity}}</span></td>
+<td><code>{{.Package}}</code> {{.Version}}</td>
+<td><code>{{.Advisory}}</code></td>
+<td>{{.Summary}}</td>
+<td class="muted">{{if .Fixed}}{{.Fixed}}{{else}}—{{end}}</td>
+</tr>
+{{end}}
+</tbody></table>
+{{else}}
+<div class="empty">Уязвимых зависимостей в последнем отчёте нет.</div>
+{{end}}
 </div>
 </main>{{template "foot"}}{{end}}
 `

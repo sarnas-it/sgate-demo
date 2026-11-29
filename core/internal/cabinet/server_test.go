@@ -278,3 +278,42 @@ func TestRunPageHumanReadable(t *testing.T) {
 		t.Error("в таблице осталась колонка с кодом правила")
 	}
 }
+
+func TestSCAIngestAndPage(t *testing.T) {
+	env := setupEnv(t)
+	raw := []byte(`{"checked":12,"vulnerable":[{"ecosystem":"npm","name":"next","version":"16.3.8","advisories":[{"id":"GHSA-x","severity":"CRITICAL","summary":"RCE in image optimizer","fixed":["16.4.1"]}]}]}`)
+	req, _ := http.NewRequest(http.MethodPost, env.ts.URL+"/api/v1/sca", bytes.NewReader(raw))
+	req.Header.Set("Authorization", "Bearer "+env.tokenA)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("ingest SCA: код %d", resp.StatusCode)
+	}
+
+	c := login(t, env.ts, "admin@example.com", "admin-pass")
+	code, body := fetch(t, c, env.ts.URL+"/")
+	if code != http.StatusOK || !strings.Contains(body, "Уязвимые зависимости") {
+		t.Fatalf("на главной нет блока зависимостей: код %d", code)
+	}
+	code, page := fetch(t, c, env.ts.URL+"/sca/"+env.pa.ID)
+	if code != http.StatusOK {
+		t.Fatalf("страница SCA: код %d", code)
+	}
+	for _, want := range []string{"next", "16.3.8", "GHSA-x", "RCE in image optimizer", "16.4.1", "sev-crit"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("страница SCA не содержит %q", want)
+		}
+	}
+
+	// viewer без этого проекта не видит отчёт.
+	if _, err := env.store.CreateUser("other@example.com", "other-pass", "viewer", []string{env.pb.ID}); err != nil {
+		t.Fatal(err)
+	}
+	vc := login(t, env.ts, "other@example.com", "other-pass")
+	if code, _ := fetch(t, vc, env.ts.URL+"/sca/"+env.pa.ID); code != http.StatusNotFound {
+		t.Errorf("чужой SCA: код %d, ожидался 404", code)
+	}
+}

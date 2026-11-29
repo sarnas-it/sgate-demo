@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"net/http"
 	"path/filepath"
 	"sort"
@@ -88,6 +89,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /", s.handleIndex)
 	mux.HandleFunc("GET /runs/{id}", s.handleRunPage)
+	mux.HandleFunc("GET /sca/{id}", s.handleSCAPage)
 
 	mux.HandleFunc("GET /projects", s.handleProjects)
 	mux.HandleFunc("POST /projects", s.handleCreateProject)
@@ -99,6 +101,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/users/{id}/projects", s.handleSetUserProjects)
 
 	mux.HandleFunc("POST /api/v1/runs", s.handleIngest)
+	mux.HandleFunc("POST /api/v1/sca", s.handleSCAIngest)
 	mux.HandleFunc("GET /api/v1/runs", s.handleListAPI)
 	mux.HandleFunc("GET /api/v1/runs/{id}", s.handleGetAPI)
 	return mux
@@ -219,8 +222,16 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	for _, run := range list {
 		sums = append(sums, summarize(run, byID))
 	}
+	var sca []SCAStats
+	for _, p := range projects {
+		if rep, ok := s.store.SCA(p.ID); ok {
+			st := rep.Stats()
+			st.ProjectID, st.Project = p.ID, p.Name
+			sca = append(sca, st)
+		}
+	}
 	s.render(w, "index", map[string]any{
-		"Title": "Запуски SGATE", "User": u, "Runs": sums,
+		"Title": "Запуски SGATE", "User": u, "Runs": sums, "SCA": sca,
 		"IsAdmin": u.Role == "admin",
 	})
 }
@@ -377,14 +388,18 @@ func (s *Server) handleSetUserProjects(w http.ResponseWriter, r *http.Request) {
 
 // --- API ---
 
-func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
+func (s *Server) projectFromToken(r *http.Request) (Project, bool) {
 	token := strings.TrimSpace(r.Header.Get("X-Sgate-Token"))
 	if token == "" {
 		if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
 			token = strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
 		}
 	}
-	project, ok := s.store.ProjectByToken(token)
+	return s.store.ProjectByToken(token)
+}
+
+func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
+	project, ok := s.projectFromToken(r)
 	if !ok {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
@@ -403,6 +418,88 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(map[string]string{"id": saved.Meta.ID, "project": project.ID})
+}
+
+func (s *Server) handleSCAIngest(w http.ResponseWriter, r *http.Request) {
+	project, ok := s.projectFromToken(r)
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<20)
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, "read body", http.StatusBadRequest)
+		return
+	}
+	rep, err := s.store.SaveSCA(project.ID, raw)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(map[string]any{"project": project.ID, "vulnerable": len(rep.Vulnerable)})
+}
+
+func (s *Server) handleSCAPage(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	var project *Project
+	for _, p := range s.store.ProjectsFor(u) {
+		if p.ID == r.PathValue("id") {
+			c := p
+			project = &c
+			break
+		}
+	}
+	if project == nil {
+		http.NotFound(w, r)
+		return
+	}
+	rep, found := s.store.SCA(project.ID)
+	if !found {
+		http.NotFound(w, r)
+		return
+	}
+	type row struct {
+		Severity, Package, Version, Advisory, Summary, Fixed string
+	}
+	var rows []row
+	for _, pkg := range rep.Vulnerable {
+		for _, adv := range pkg.Advisories {
+			rows = append(rows, row{
+				Severity: adv.Severity, Package: pkg.Name, Version: pkg.Version,
+				Advisory: adv.ID, Summary: adv.Summary, Fixed: strings.Join(adv.Fixed, ", "),
+			})
+		}
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		return rankSCA(rows[i].Severity) > rankSCA(rows[j].Severity)
+	})
+	st := rep.Stats()
+	st.ProjectID, st.Project = project.ID, project.Name
+	s.render(w, "sca", map[string]any{
+		"Title": project.Name + " · зависимости", "User": u, "IsAdmin": u.Role == "admin",
+		"Project": project, "Report": rep, "Stats": st, "Rows": rows,
+	})
+}
+
+func rankSCA(sev string) int {
+	switch normalizeSCA(sev) {
+	case "critical":
+		return 4
+	case "high":
+		return 3
+	case "medium":
+		return 2
+	case "low":
+		return 1
+	default:
+		return 0
+	}
 }
 
 func (s *Server) handleListAPI(w http.ResponseWriter, r *http.Request) {

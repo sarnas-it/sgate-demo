@@ -196,3 +196,33 @@ func TestSaveNormalizesRepoAndConfig(t *testing.T) {
 		t.Fatal("в UI попадёт английский текст вместо пояснения")
 	}
 }
+
+func TestSCAStore(t *testing.T) {
+	store, err := NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _, err := store.CreateProject("Demo", "sarnas-it/sgate-demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte(`{"checked":12,"vulnerable":[{"ecosystem":"npm","name":"next","version":"16.3.8","advisories":[{"id":"GHSA-x","severity":"CRITICAL","summary":"RCE","fixed":["16.4.1"]}]}]}`)
+	rep, err := store.SaveSCA(p.ID, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Project != p.ID || len(rep.Vulnerable) != 1 {
+		t.Fatalf("отчёт сохранён неверно: %+v", rep)
+	}
+	st := rep.Stats()
+	if st.Critical != 1 || st.Checked != 12 || st.WorstLevel != "critical" {
+		t.Fatalf("сводка неверна: %+v", st)
+	}
+	got, ok := store.SCA(p.ID)
+	if !ok || len(got.Vulnerable) != 1 {
+		t.Fatal("отчёт не читается")
+	}
+	if _, err := store.SaveSCA("bad-id", raw); err == nil {
+		t.Fatal("некорректный project id должен отвергаться")
+	}
+}
