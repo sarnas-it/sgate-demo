@@ -28,6 +28,9 @@ ignore:
       path: "core/internal/cabinet/*_test.go"
       reason: "тестовые адреса в unit-тестах кабинета, не ПДн"
     - rule: generic_api_key
+      path: "core/internal/sarif/*_test.go"
+      reason: "длинный URL пункта WSTG в тесте SARIF, не ключ"
+    - rule: generic_api_key
       path: "core/internal/dast/*_test.go"
       reason: "шаблон тела входа с ${username}/${password} в тесте, не ключ"
     - rule: email
