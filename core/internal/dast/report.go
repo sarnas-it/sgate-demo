@@ -112,7 +112,7 @@ func Coverage(scanners []string) []WSTGStatus {
 		{"CONF — конфигурация", status(has("zap-baseline"), has("nuclei"), false), "заголовки, TLS, методы; полная конфигурация приложения — частично"},
 		{"IDNT — управление идентификацией", "не проверено", "нужны тестовые учётки и сценарии регистрации"},
 		{"ATHN — аутентификация", "частично", "ZAP baseline без auth; нужен full scan с тестовыми учётками"},
-		{"ATHZ — авторизация", "не проверено", "нужна матрица ролей и проверка IDOR/повышения прав"},
+		{"ATHZ — авторизация", authzStatus(has("authz")), authzDetail(has("authz"))},
 		{"SESS — сессии", "частично", "cookie/заголовки; полный разбор сессий — с auth"},
 		{"INPV — валидация ввода", "не проверено", "инъекции требуют активных payload'ов и согласованного стенда"},
 		{"ERRH — обработка ошибок", "не проверено", "нужны намеренно сломанные запросы"},
@@ -121,6 +121,22 @@ func Coverage(scanners []string) []WSTGStatus {
 		{"CLNT — клиентская часть", "не проверено", "DOM-XSS, postMessage, WebSocket — нужен браузерный crawl"},
 		{"APIT — API", "частично", "ferox/nuclei находят пути; схемы и права — по договору"},
 	}
+}
+
+// authzStatus: матрица ролей выполнена — это проверка, даже если отклонений
+// нет. Без неё пункт остаётся «не проверено».
+func authzStatus(ran bool) string {
+	if ran {
+		return "проверено"
+	}
+	return "не проверено"
+}
+
+func authzDetail(ran bool) string {
+	if ran {
+		return "матрица ролей: IDOR и права по сценариям; отклонения — находки authz-matrix"
+	}
+	return "нужна матрица ролей и проверка IDOR/повышения прав"
 }
 
 func md(s string) string {

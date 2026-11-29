@@ -29,6 +29,22 @@ auth:
   test_accounts_only: true
 ```
 
+## 3.1. Матрица ролей (ATHZ)
+
+```bash
+# токены и id проектов/задач — из окружения стенда
+export DAST_TOKEN_ADMIN=... DAST_TOKEN_USER=... DAST_TOKEN_GUEST=...
+export PROJECT_B_ID=... TASK_A_ID=... TASK_B_ID=...
+
+cd core
+go run ./cmd/sgatedast authz \
+  -matrix ../dast/authz/tasktracker.example.yaml \
+  -findings-out ../dast/out/findings.jsonl
+```
+
+Ожидаемый результат: 0 отклонений. Любой `200` там, где ожидался `403/404`,
+— находка high и повод остановить пилот.
+
 ## 4. Прогон
 
 ```bash
@@ -37,7 +53,7 @@ DAST_TOKEN=... DAST_CONFIRM=1 go run ./cmd/sgatedast passive ... -findings-out .
 DAST_TOKEN=... DAST_CONFIRM=1 go run ./cmd/sgatedast scan ... -id zap-full ... -findings-out ...
 DAST_TOKEN=... DAST_CONFIRM=1 go run ./cmd/sgatedast scan ... -id feroxbuster-tt ... -findings-out ...
 DAST_TOKEN=... DAST_CONFIRM=1 go run ./cmd/sgatedast scan ... -id nuclei-offline ... -findings-out ...
-go run ./cmd/sgatedast report ... -policy ../dast/policy.tasktracker.yaml
+go run ./cmd/sgatedast report ... -scanners authz -policy ../dast/policy.tasktracker.yaml
 ```
 
 Отчёт: `dast-out/report.md`, `report.sarif`.

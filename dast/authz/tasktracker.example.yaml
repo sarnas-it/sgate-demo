@@ -1,0 +1,65 @@
+# Матрица ролей для стенда TaskTracker (IDOR и права).
+#
+# Значения ${...} подставляются из окружения: ID проектов и задач стенда,
+# токены ролей. Секреты в файл не пишем.
+#
+#   export DAST_TOKEN_ADMIN=... DAST_TOKEN_USER=... DAST_TOKEN_GUEST=...
+#   export PROJECT_B_ID=... TASK_A_ID=... TASK_B_ID=...
+#   go run ./cmd/sgatedast authz -matrix ../dast/authz/tasktracker.example.yaml
+#
+# ВНИМАНИЕ: DELETE-сценарий выполняется на стенде и удаляет тестовую задачу,
+# если приложение не вернёт 403/404. Запускать только на стенде.
+
+target: http://127.0.0.1:18081
+allowed_hosts: [127.0.0.1]
+max_rps: 2
+
+roles:
+  admin: { token_env: DAST_TOKEN_ADMIN }
+  user:  { token_env: DAST_TOKEN_USER }
+  guest: { token_env: DAST_TOKEN_GUEST }
+
+cases:
+  - name: "admin: своя задача — чтение"
+    role: admin
+    method: GET
+    path: /api/v1/tasks/${TASK_A_ID}
+    expect: [200]
+
+  - name: "user: чужая задача — чтение (IDOR)"
+    role: user
+    method: GET
+    path: /api/v1/tasks/${TASK_B_ID}
+    expect: [403, 404]
+
+  - name: "user: чужой проект — чтение (IDOR)"
+    role: user
+    method: GET
+    path: /api/v1/projects/${PROJECT_B_ID}
+    expect: [403, 404]
+
+  - name: "user: чужой проект — изменение"
+    role: user
+    method: PUT
+    path: /api/v1/projects/${PROJECT_B_ID}
+    headers: { Content-Type: application/json }
+    body: '{"name":"hijacked"}'
+    expect: [403, 404]
+
+  - name: "user: удаление чужой задачи"
+    role: user
+    method: DELETE
+    path: /api/v1/tasks/${TASK_B_ID}
+    expect: [403, 404]
+
+  - name: "guest: список проектов закрыт"
+    role: guest
+    method: GET
+    path: /api/v1/projects
+    expect: [401, 403]
+
+  - name: "guest: админская ручка закрыта"
+    role: guest
+    method: GET
+    path: /api/v1/monitoring/servers/health
+    expect: [401, 403]
