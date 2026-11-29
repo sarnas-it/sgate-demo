@@ -18,6 +18,7 @@ import (
 type Meta struct {
 	ID         string         `json:"id"`
 	Repo       string         `json:"repo"`
+	Project    string         `json:"project,omitempty"`
 	Commit     string         `json:"commit,omitempty"`
 	Config     string         `json:"config,omitempty"`
 	Started    time.Time      `json:"started"`

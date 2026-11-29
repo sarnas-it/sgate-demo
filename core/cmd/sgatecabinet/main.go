@@ -2,7 +2,8 @@
 //
 //	SGATE_CABINET_ADDR=:8090
 //	SGATE_CABINET_DATA=./cabinet-data
-//	CABINET_INGEST_TOKEN=<токен приёма запусков>
+//	CABINET_ADMIN_EMAIL / CABINET_ADMIN_PASSWORD — первый администратор
+//	(нужны только при первом запуске, пароль мин. 8 символов)
 package main
 
 import (
@@ -25,14 +26,18 @@ func env(key, def string) string {
 func main() {
 	addr := flag.String("addr", env("SGATE_CABINET_ADDR", ":8090"), "адрес прослушивания")
 	data := flag.String("data", env("SGATE_CABINET_DATA", "./cabinet-data"), "каталог хранилища")
-	token := flag.String("token", os.Getenv("CABINET_INGEST_TOKEN"), "токен приёма запусков")
+	adminEmail := flag.String("admin-email", os.Getenv("CABINET_ADMIN_EMAIL"), "email первого администратора")
+	adminPass := flag.String("admin-password", os.Getenv("CABINET_ADMIN_PASSWORD"), "пароль первого администратора")
 	flag.Parse()
 
 	store, err := cabinet.NewFileStore(*data)
 	if err != nil {
 		log.Fatalf("cabinet: %v", err)
 	}
-	srv, err := cabinet.NewServer(store, *token)
+	if _, err := store.BootstrapAdmin(*adminEmail, *adminPass); err != nil {
+		log.Fatalf("cabinet: %v", err)
+	}
+	srv, err := cabinet.NewServer(store)
 	if err != nil {
 		log.Fatalf("cabinet: %v", err)
 	}
