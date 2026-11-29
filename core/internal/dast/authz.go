@@ -12,6 +12,7 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -157,7 +158,8 @@ func RunAuthz(ctx context.Context, client *http.Client, m *AuthzMatrix) ([]sarif
 		}
 
 		method := strings.ToUpper(c.Method)
-		req, err := http.NewRequestWithContext(ctx, method, rawURL, strings.NewReader(os.ExpandEnv(c.Body)))
+		payload := os.ExpandEnv(c.Body)
+		req, err := http.NewRequestWithContext(ctx, method, rawURL, strings.NewReader(payload))
 		if err != nil {
 			return nil, fmt.Errorf("case %q: %w", c.Name, err)
 		}
@@ -170,6 +172,8 @@ func RunAuthz(ctx context.Context, client *http.Client, m *AuthzMatrix) ([]sarif
 		if err != nil {
 			return nil, fmt.Errorf("case %q: запрос: %w", c.Name, err)
 		}
+		// Тело ответа — доказательство доступа: при IDOR там чужие данные.
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 		_ = resp.Body.Close()
 
 		if containsStatus(c.Expect, resp.StatusCode) {
@@ -190,9 +194,71 @@ func RunAuthz(ctx context.Context, client *http.Client, m *AuthzMatrix) ([]sarif
 			File:        rawURL,
 			Line:        1,
 			Fingerprint: hex.EncodeToString(sum[:]),
+			Evidence: &sarif.Evidence{
+				Method:          method,
+				URL:             rawURL,
+				RequestHeaders:  maskedHeaders(req.Header),
+				RequestBody:     clip(payload, 400),
+				Status:          resp.StatusCode,
+				ResponseHeaders: responseHeaders(resp.Header),
+				ResponseBody:    clip(string(body), 600),
+			},
 		})
 	}
 	return out, nil
+}
+
+// maskedHeaders отдаёт заголовки запроса без секретов: значения токенов,
+// cookie и ключей заменяются на «…». Иначе кабинет хранил бы рабочие токены.
+func maskedHeaders(h http.Header) map[string]string {
+	out := make(map[string]string, len(h))
+	for k, v := range h {
+		val := strings.Join(v, ", ")
+		if secretHeader(k) {
+			val = maskSecret(val)
+		}
+		out[k] = val
+	}
+	return out
+}
+
+// responseHeaders оставляет заголовки, которые объясняют ответ.
+func responseHeaders(h http.Header) map[string]string {
+	out := map[string]string{}
+	for _, k := range []string{"Content-Type", "Content-Length", "Location", "WWW-Authenticate", "X-Frame-Options", "Content-Security-Policy"} {
+		if v := h.Get(k); v != "" {
+			out[k] = clip(v, 200)
+		}
+	}
+	return out
+}
+
+func secretHeader(name string) bool {
+	n := strings.ToLower(name)
+	for _, part := range []string{"authorization", "cookie", "token", "api-key", "apikey", "secret"} {
+		if strings.Contains(n, part) {
+			return true
+		}
+	}
+	return false
+}
+
+func maskSecret(v string) string {
+	r := []rune(v)
+	if len(r) <= 8 {
+		return "…"
+	}
+	return string(r[:4]) + "…"
+}
+
+// clip ограничивает строку по рунам, чтобы отчёт не раздувался.
+func clip(s string, n int) string {
+	s = strings.TrimSpace(s)
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
 }
 
 func containsStatus(list []int, got int) bool {

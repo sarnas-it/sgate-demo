@@ -343,7 +343,7 @@ func TestProjectPageWithSCAAndDAST(t *testing.T) {
 		t.Fatalf("SCA ingest: %v %v", err, resp.StatusCode)
 	}
 	// DAST
-	dast := []byte(`{"scanners":["passive-wstg","authz"],"findings":[{"analyzer":"authz","rule_id":"authz-matrix","severity":"high","message":"роль user получила 200 на чужой проект","file":"/api/projects/2","line":1}]}`)
+	dast := []byte(`{"scanners":["passive-wstg","authz"],"findings":[{"analyzer":"authz","rule_id":"authz-matrix","severity":"high","message":"роль user получила 200 на чужой проект","file":"http://demo/api/projects/2","line":1,"evidence":{"method":"GET","url":"http://demo/api/projects/2","request_headers":{"Authorization":"Bear…"},"status":200,"response_headers":{"Content-Type":"application/json"},"response_body":"{\"id\":2,\"name\":\"чужой проект\"}"}}]}`)
 	req, _ = http.NewRequest(http.MethodPost, env.ts.URL+"/api/v1/dast", bytes.NewReader(dast))
 	req.Header.Set("Authorization", "Bearer "+env.tokenA)
 	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != http.StatusCreated {
@@ -360,6 +360,7 @@ func TestProjectPageWithSCAAndDAST(t *testing.T) {
 		"Последние находки", "SQL-инъекция",
 		"Уязвимые зависимости", "next", "16.3.8", "GHSA-x",
 		"DAST", "ATHZ: проверено", "роль user получила 200",
+		"запрос и ответ", "GET /api/projects/2", "получено:", "чужой проект", "Content-Type: application/json",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("страница проекта не содержит %q", want)

@@ -45,6 +45,9 @@ code{font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;background:#f1f5f
 .explain .lbl{font-weight:600;color:#334155}
 details.orig{margin-top:4px;font-size:12px}
 details.orig summary{cursor:pointer;color:var(--muted)}
+.ev{margin-top:4px;padding:8px 10px;background:#f8fafc;border:1px solid var(--line);border-radius:6px}
+.ev .lbl{font-weight:600;color:#334155}
+.ev pre{margin:6px 0 2px;padding:8px;background:#0f172a;color:#e2e8f0;border-radius:6px;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto}
 form.stack{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin:10px 0}
 label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
 input,select{padding:7px 9px;border:1px solid #cbd5e1;border-radius:7px;font:inherit;min-width:180px}
@@ -401,15 +404,26 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <span class="chip sev-med">средних {{.DASTStats.Medium}}</span>
 <span class="chip sev-low">низких {{.DASTStats.Low}}</span>
 </div>
+<div class="legend">Для каждой находки раскрывается «запрос и ответ»: что отправлено и что вернул сервер. Токены в заголовках скрыты.</div>
 {{if .DAST.Findings}}
 <table>
-<thead><tr><th>Уровень</th><th>Проблема</th><th>Где</th><th>Источник</th></tr></thead>
+<thead><tr><th>Уровень</th><th>Проблема</th><th>Запрос</th><th>Источник</th></tr></thead>
 <tbody>
 {{range .DAST.Findings}}
 <tr>
 <td><span class="chip {{sevClass .Severity}}">{{sevLabel .Severity}}</span></td>
-<td>{{.Message}}</td>
-<td><code>{{base .File}}:{{.Line}}</code></td>
+<td>{{.Message}}
+{{with .Evidence}}<details class="orig"><summary>запрос и ответ</summary>
+<div class="ev">
+<div><span class="lbl">отправлено:</span> <code>{{.Method}} {{.URL}}</code></div>
+{{range $k, $v := .RequestHeaders}}<div class="muted">{{$k}}: {{$v}}</div>{{end}}
+{{if .RequestBody}}<pre>{{.RequestBody}}</pre>{{end}}
+<div><span class="lbl">получено:</span> <code>{{.Status}}</code></div>
+{{range $k, $v := .ResponseHeaders}}<div class="muted">{{$k}}: {{$v}}</div>{{end}}
+{{if .ResponseBody}}<pre>{{.ResponseBody}}</pre>{{end}}
+</div>
+</details>{{end}}</td>
+<td>{{with .Evidence}}<code>{{endpoint .}}</code>{{else}}<code>{{base .File}}:{{.Line}}</code>{{end}}</td>
 <td>{{analyzerName .Analyzer}}</td>
 </tr>
 {{end}}

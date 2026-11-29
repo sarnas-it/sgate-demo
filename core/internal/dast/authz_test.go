@@ -71,6 +71,17 @@ func TestAuthzMatrixDetectsDeviation(t *testing.T) {
 		}
 		if strings.Contains(f.Message, "получила 200") {
 			idor = true
+			// Доказательство: без него «200 вместо 403» нечем проверить.
+			ev := f.Evidence
+			if ev == nil {
+				t.Fatalf("у находки нет evidence: %+v", f)
+			}
+			if ev.Method != "GET" || !strings.HasSuffix(ev.URL, "/idor") || ev.Status != 200 {
+				t.Errorf("evidence неверен: %+v", ev)
+			}
+			if got := ev.RequestHeaders["Authorization"]; !strings.HasPrefix(got, "Bear") || strings.Contains(got, "user-token") {
+				t.Errorf("токен не замаскирован: %q", got)
+			}
 		}
 		if strings.Contains(f.Message, "получила 302") {
 			redirect = true
