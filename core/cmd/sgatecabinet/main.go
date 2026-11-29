@@ -3,7 +3,7 @@
 //	SGATE_CABINET_ADDR=:8090
 //	SGATE_CABINET_DATA=./cabinet-data
 //	CABINET_ADMIN_EMAIL / CABINET_ADMIN_PASSWORD — первый администратор
-//	(нужны только при первом запуске, пароль мин. 8 символов)
+//	(нужны только при первом запуске, пароль мин. 12 символов)
 package main
 
 import (

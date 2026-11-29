@@ -134,16 +134,16 @@ func TestUsersAndProjectsFor(t *testing.T) {
 	}
 	pa, _, _ := store.CreateProject("A", "github.com/acme/a")
 	pb, _, _ := store.CreateProject("B", "github.com/acme/b")
-	if _, err := store.CreateUser("v@example.com", "password-1", "viewer", []string{pa.ID}); err != nil {
+	if _, err := store.CreateUser("v@example.com", "password-1234", "viewer", []string{pa.ID}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateUser("v@example.com", "password-2", "viewer", nil); err == nil {
+	if _, err := store.CreateUser("v@example.com", "password-2345", "viewer", nil); err == nil {
 		t.Fatal("дубликат email должен отвергаться")
 	}
 	if _, err := store.CreateUser("x@example.com", "short", "viewer", nil); err == nil {
 		t.Fatal("короткий пароль должен отвергаться")
 	}
-	v, err := store.Authenticate("v@example.com", "password-1")
+	v, err := store.Authenticate("v@example.com", "password-1234")
 	if err != nil {
 		t.Fatal(err)
 	}
