@@ -150,6 +150,22 @@ go run ./cmd/sgatedast scan -scope ../dast/scope.example.yaml \
 
 На Juice Shop: feroxbuster нашёл 5 путей (info), nuclei high/critical — 0.
 
+## Стандарты и чек-лист пентестера
+
+Каждое правило привязано к OWASP WSTG v4.2, ASVS 5.0, CWE и OWASP Top 10
+2021 — таблица в [docs/dast-standards.md](../docs/dast-standards.md).
+
+```bash
+cd core
+go run ./cmd/sgatedast checklist \
+  -findings ../dast/out/passive.json,../dast/out/authz.json,../dast/out/anon.json,../dast/out/brute.json \
+  -scanners passive-wstg,authz,anon-access,brute-force \
+  -target https://app.example.com -out ../dast/out/checklist.md
+```
+
+Чек-лист показывает по каждому пункту WSTG: проверено, есть находки,
+частично или не проверено. Его можно отдать пентестеру вместе с находками.
+
 ## Политика TaskTracker
 
 ```bash

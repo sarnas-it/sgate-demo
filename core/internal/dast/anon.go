@@ -124,6 +124,7 @@ func RunAnon(ctx context.Context, client *http.Client, c *AnonConfig) ([]sarif.F
 			},
 		})
 	}
+	Annotate(out)
 	return out, nil
 }
 

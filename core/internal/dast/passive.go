@@ -101,6 +101,7 @@ func PassiveScan(ctx context.Context, client *http.Client, scope *Scope) ([]sari
 		}
 		add(c.rule, c.sev, c.msg+": "+u)
 	}
+	Annotate(out)
 	return out, nil
 }
 

@@ -45,10 +45,10 @@ func TestAuthzScannerMarksATHZCovered(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := b.String()
-	if !strings.Contains(out, "ATHZ — авторизация | проверено") {
-		t.Fatalf("ATHZ не помечен проверенным:\n%s", out)
+	if !strings.Contains(out, "WSTG-ATHZ-04 — IDOR (доступ к чужим объектам) | проверено") {
+		t.Fatalf("IDOR не помечен проверенным:\n%s", out)
 	}
-	if strings.Contains(out, "ATHZ — авторизация | не проверено") {
-		t.Fatal("ATHZ остался «не проверено» при выполненной матрице")
+	if strings.Contains(out, "WSTG-ATHZ-04 — IDOR (доступ к чужим объектам) | не проверено") {
+		t.Fatal("IDOR остался «не проверено» при выполненной матрице")
 	}
 }

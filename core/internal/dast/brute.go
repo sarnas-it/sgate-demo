@@ -166,6 +166,7 @@ func RunBrute(ctx context.Context, client *http.Client, c *BruteConfig) ([]sarif
 	if f := checkLockout(ctx, client, c, loginURL, attempt); f != nil {
 		out = append(out, *f)
 	}
+	Annotate(out)
 	return out, nil
 }
 
