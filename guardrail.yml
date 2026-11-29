@@ -24,6 +24,9 @@ ignore:
     - rule: email
       path: "scripts/onprem/smoke.sh"
       reason: "служебный адрес git config в smoke-проверке, не ПДн"
+    - rule: email
+      path: "core/internal/cabinet/*_test.go"
+      reason: "тестовые адреса в unit-тестах кабинета, не ПДн"
     - rule: phone_ru
       path: "core/testdata/real-corpus/markings/**"
       reason: "hex-отпечатки находок случайно совпадают с шаблоном телефона; это данные триажа, не ПДн"
