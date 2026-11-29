@@ -99,6 +99,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /projects", s.handleProjects)
 	mux.HandleFunc("GET /projects/{id}", s.handleProjectPage)
+	mux.HandleFunc("GET /projects/{id}/checklist.md", s.handleProjectChecklist)
 	mux.HandleFunc("POST /projects", s.handleCreateProject)
 	mux.HandleFunc("POST /projects/{id}/rotate", s.handleRotate)
 
@@ -542,6 +543,38 @@ func (s *Server) handleProjectPage(w http.ResponseWriter, r *http.Request) {
 		"WGTCoverage": dast.Coverage(dastRep.Scanners),
 		"Latest":      latest, "LatestFindings": latestFindings, "LatestMore": latestMore,
 	})
+}
+
+// handleProjectChecklist отдаёт чек-лист WSTG по последнему DAST-отчёту:
+// его прикладывают к письму пентестеру вместе с находками.
+func (s *Server) handleProjectChecklist(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	var project *Project
+	for _, p := range s.store.ProjectsFor(u) {
+		if p.ID == r.PathValue("id") {
+			c := p
+			project = &c
+			break
+		}
+	}
+	if project == nil {
+		http.NotFound(w, r)
+		return
+	}
+	rep, found := s.store.DAST(project.ID)
+	if !found {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+project.ID+`-checklist.md"`)
+	items := dast.Checklist(rep.Findings, rep.Scanners)
+	if err := dast.WriteChecklist(w, project.Name, items); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
 }
 
 func (s *Server) handleSCAPage(w http.ResponseWriter, r *http.Request) {

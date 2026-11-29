@@ -368,6 +368,25 @@ func TestProjectPageWithSCAAndDAST(t *testing.T) {
 			t.Errorf("страница проекта не содержит %q", want)
 		}
 	}
+	// Чек-лист WSTG отдаётся файлом и содержит статусы.
+	code, checklist := fetch(t, c, env.ts.URL+"/projects/"+env.pa.ID+"/checklist.md")
+	if code != http.StatusOK {
+		t.Fatalf("чек-лист: код %d", code)
+	}
+	for _, want := range []string{"Чек-лист DAST (OWASP WSTG v4.2)", "WSTG-ATHZ-04", "проверено"} {
+		if !strings.Contains(checklist, want) {
+			t.Errorf("чек-лист не содержит %q", want)
+		}
+	}
+	// Чужой проект чек-лист не отдаёт.
+	if _, err := env.store.CreateUser("third@example.com", "third-pass", "viewer", []string{env.pb.ID}); err != nil {
+		t.Fatal(err)
+	}
+	tc := login(t, env.ts, "third@example.com", "third-pass")
+	if code, _ := fetch(t, tc, env.ts.URL+"/projects/"+env.pa.ID+"/checklist.md"); code != http.StatusNotFound {
+		t.Errorf("чужой чек-лист: код %d, ожидался 404", code)
+	}
+
 	// Связь: карточка запуска ведёт на страницу проекта.
 	_, runPage := fetch(t, c, env.ts.URL+"/runs/run-a")
 	if !strings.Contains(runPage, "/projects/"+env.pa.ID) {
