@@ -485,6 +485,16 @@ func (s *FileStore) repo(projectID string) (string, bool) {
 	return s.repoLocked(projectID)
 }
 
+// FindRunWithProject ищет запуск и проект, к которому он относится.
+func (s *FileStore) FindRunWithProject(u User, id string) (runs.Run, Project, error) {
+	for _, p := range s.ProjectsFor(u) {
+		if r, err := s.GetRun(p.ID, id); err == nil {
+			return r, p, nil
+		}
+	}
+	return runs.Run{}, Project{}, ErrNotFound
+}
+
 // FindRun ищет запуск по id среди доступных пользователю проектов.
 func (s *FileStore) FindRun(u User, id string) (runs.Run, error) {
 	for _, p := range s.ProjectsFor(u) {
@@ -556,6 +566,54 @@ func (s *FileStore) SCA(projectID string) (SCAReport, bool) {
 	var rep SCAReport
 	if err := json.Unmarshal(raw, &rep); err != nil {
 		return SCAReport{}, false
+	}
+	return rep, true
+}
+
+// SaveDAST сохраняет последний DAST-отчёт проекта.
+func (s *FileStore) SaveDAST(projectID string, raw []byte) (DASTReport, error) {
+	if !projectIDRe.MatchString(projectID) {
+		return DASTReport{}, fmt.Errorf("%w: проект", ErrInvalid)
+	}
+	rep, err := ParseDAST(raw)
+	if err != nil {
+		return DASTReport{}, fmt.Errorf("DAST-отчёт: %w", err)
+	}
+	rep.Project = projectID
+	rep.Updated = time.Now().UTC()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.repoLocked(projectID); !ok {
+		return DASTReport{}, ErrNotFound
+	}
+	dir := filepath.Join(s.dir, "dast")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return DASTReport{}, err
+	}
+	out, err := json.MarshalIndent(rep, "", "  ")
+	if err != nil {
+		return DASTReport{}, err
+	}
+	path := filepath.Join(dir, projectID+".json")
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(out, '\n'), 0o640); err != nil {
+		return DASTReport{}, err
+	}
+	return rep, os.Rename(tmp, path)
+}
+
+// DAST читает последний DAST-отчёт проекта.
+func (s *FileStore) DAST(projectID string) (DASTReport, bool) {
+	if !projectIDRe.MatchString(projectID) {
+		return DASTReport{}, false
+	}
+	raw, err := os.ReadFile(filepath.Join(s.dir, "dast", projectID+".json"))
+	if err != nil {
+		return DASTReport{}, false
+	}
+	var rep DASTReport
+	if err := json.Unmarshal(raw, &rep); err != nil {
+		return DASTReport{}, false
 	}
 	return rep, true
 }

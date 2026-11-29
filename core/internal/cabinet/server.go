@@ -92,6 +92,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /sca/{id}", s.handleSCAPage)
 
 	mux.HandleFunc("GET /projects", s.handleProjects)
+	mux.HandleFunc("GET /projects/{id}", s.handleProjectPage)
 	mux.HandleFunc("POST /projects", s.handleCreateProject)
 	mux.HandleFunc("POST /projects/{id}/rotate", s.handleRotate)
 
@@ -102,6 +103,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("POST /api/v1/runs", s.handleIngest)
 	mux.HandleFunc("POST /api/v1/sca", s.handleSCAIngest)
+	mux.HandleFunc("POST /api/v1/dast", s.handleDASTIngest)
 	mux.HandleFunc("GET /api/v1/runs", s.handleListAPI)
 	mux.HandleFunc("GET /api/v1/runs/{id}", s.handleGetAPI)
 	return mux
@@ -241,7 +243,7 @@ func (s *Server) handleRunPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	run, err := s.store.FindRun(u, r.PathValue("id"))
+	run, project, err := s.store.FindRunWithProject(u, r.PathValue("id"))
 	if errors.Is(err, ErrNotFound) {
 		http.NotFound(w, r)
 		return
@@ -249,6 +251,17 @@ func (s *Server) handleRunPage(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	sca, hasSCA := s.store.SCA(project.ID)
+	scaStats := sca.Stats()
+	scaStats.ProjectID, scaStats.Project = project.ID, project.Name
+	others, _ := s.store.ListRuns([]string{project.ID}, 6)
+	otherRuns := make([]summary, 0, len(others))
+	for _, o := range others {
+		if o.Meta.ID == run.Meta.ID {
+			continue
+		}
+		otherRuns = append(otherRuns, summarize(o, map[string]Project{project.ID: project}))
 	}
 	findings := append([]sarif.Finding(nil), run.Findings...)
 	sort.SliceStable(findings, func(i, j int) bool {
@@ -261,13 +274,19 @@ func (s *Server) handleRunPage(w http.ResponseWriter, r *http.Request) {
 		return findings[i].Line < findings[j].Line
 	})
 	s.render(w, "run", map[string]any{
-		"Title":    run.Meta.Repo + " · " + run.Meta.ID,
-		"User":     u,
-		"Run":      run,
-		"Repo":     displayRepo(run.Meta.Repo),
-		"Summary":  summarize(run, nil),
-		"Findings": findings,
-		"IsAdmin":  u.Role == "admin",
+		"Title":     project.Name + " · " + run.Meta.ID,
+		"User":      u,
+		"Run":       run,
+		"Repo":      displayRepo(run.Meta.Repo),
+		"Project":   project,
+		"Summary":   summarize(run, nil),
+		"Findings":  findings,
+		"HasSCA":    hasSCA,
+		"SCA":       sca,
+		"SCAStats":  scaStats,
+		"SCARows":   scaRows(sca),
+		"OtherRuns": otherRuns,
+		"IsAdmin":   u.Role == "admin",
 	})
 }
 
@@ -442,6 +461,63 @@ func (s *Server) handleSCAIngest(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"project": project.ID, "vulnerable": len(rep.Vulnerable)})
 }
 
+func (s *Server) handleDASTIngest(w http.ResponseWriter, r *http.Request) {
+	project, ok := s.projectFromToken(r)
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<20)
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, "read body", http.StatusBadRequest)
+		return
+	}
+	rep, err := s.store.SaveDAST(project.ID, raw)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(map[string]any{"project": project.ID, "findings": len(rep.Findings)})
+}
+
+func (s *Server) handleProjectPage(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	var project *Project
+	for _, p := range s.store.ProjectsFor(u) {
+		if p.ID == r.PathValue("id") {
+			c := p
+			project = &c
+			break
+		}
+	}
+	if project == nil {
+		http.NotFound(w, r)
+		return
+	}
+	runs, _ := s.store.ListRuns([]string{project.ID}, 10)
+	sums := make([]summary, 0, len(runs))
+	byID := map[string]Project{project.ID: *project}
+	for _, run := range runs {
+		sums = append(sums, summarize(run, byID))
+	}
+	sca, hasSCA := s.store.SCA(project.ID)
+	scaStats := sca.Stats()
+	scaStats.ProjectID, scaStats.Project = project.ID, project.Name
+	dast, hasDAST := s.store.DAST(project.ID)
+	s.render(w, "project", map[string]any{
+		"Title": project.Name, "User": u, "IsAdmin": u.Role == "admin",
+		"Project": project, "Runs": sums,
+		"HasSCA": hasSCA, "SCA": sca, "SCAStats": scaStats, "SCARows": scaRows(sca),
+		"HasDAST": hasDAST, "DAST": dast, "DASTStats": dast.Stats(),
+	})
+}
+
 func (s *Server) handleSCAPage(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.requireUser(w, r)
 	if !ok {
@@ -464,13 +540,24 @@ func (s *Server) handleSCAPage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	type row struct {
-		Severity, Package, Version, Advisory, Summary, Fixed string
-	}
-	var rows []row
+	rows := scaRows(rep)
+	st := rep.Stats()
+	st.ProjectID, st.Project = project.ID, project.Name
+	s.render(w, "sca", map[string]any{
+		"Title": project.Name + " · зависимости", "User": u, "IsAdmin": u.Role == "admin",
+		"Project": project, "Report": rep, "Stats": st, "Rows": rows,
+	})
+}
+
+type scaRow struct {
+	Severity, Package, Version, Advisory, Summary, Fixed string
+}
+
+func scaRows(rep SCAReport) []scaRow {
+	var rows []scaRow
 	for _, pkg := range rep.Vulnerable {
 		for _, adv := range pkg.Advisories {
-			rows = append(rows, row{
+			rows = append(rows, scaRow{
 				Severity: adv.Severity, Package: pkg.Name, Version: pkg.Version,
 				Advisory: adv.ID, Summary: adv.Summary, Fixed: strings.Join(adv.Fixed, ", "),
 			})
@@ -479,12 +566,7 @@ func (s *Server) handleSCAPage(w http.ResponseWriter, r *http.Request) {
 	sort.SliceStable(rows, func(i, j int) bool {
 		return rankSCA(rows[i].Severity) > rankSCA(rows[j].Severity)
 	})
-	st := rep.Stats()
-	st.ProjectID, st.Project = project.ID, project.Name
-	s.render(w, "sca", map[string]any{
-		"Title": project.Name + " · зависимости", "User": u, "IsAdmin": u.Role == "admin",
-		"Project": project, "Report": rep, "Stats": st, "Rows": rows,
-	})
+	return rows
 }
 
 func rankSCA(sev string) int {
