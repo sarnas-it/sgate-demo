@@ -1,0 +1,264 @@
+{
+  "version": 1,
+  "marks": {
+    "fp:0e50d5d95cbfad854ece6b2b8a9ddee2e54e78b5": {
+      "category": "accepted",
+      "analyzer": "gosec",
+      "rule_id": "G302",
+      "file": "internal/media/providers/filesystem/filesystem.go",
+      "line": 37,
+      "gost_type": "6.3г",
+      "comment": "права 0644/0664/0775 на нечувствительные файлы; исправление не требуется (до 2027-06-01)",
+      "owner": "SGATE",
+      "updated_at": "2026-11-29T09:01:07.949982789Z"
+    },
+    "fp:126b27ae5a227528f7e2ed0d517ed0e063660469": {
+      "category": "accepted",
+      "analyzer": "gosec",
+      "rule_id": "G501",
+      "file": "cmd/init.go",
+      "line": 5,
+      "gost_type": "6.3г",
+      "comment": "md5 используется для версии ассетов, не для безопасности (до 2027-06-01)",
+      "owner": "SGATE",
+      "updated_at": "2026-11-29T09:01:07.904188406Z"
+    },
+    "fp:175ea8b1e35b52f0b5c52b0426eb73a0a5aae8f4": {
+      "category": "accepted",
+      "analyzer": "gosec",
+      "rule_id": "G203",
+      "file": "cmd/init.go",
+      "line": 1092,
+      "gost_type": "6.3а",
+      "comment": "HTML собирает доверенный администратор (шаблоны), пользовательских данных нет (до 2027-06-01)",
+      "owner": "SGATE",
+      "updated_at": "2026-11-29T09:01:07.918417067Z"
+    },
+    "fp:28bef27be3d4b2e9d312f670f340b3fff1c002d4": {
+      "category": "true",
+      "analyzer": "ssa",
+      "rule_id": "sgate-ssa-taint-sql",
+      "file": "models/queries.go",
+      "line": 191,
+      "gost_type": "6.3а",
+      "comment": "подтверждено: динамический SQL собирается из пользовательского query",
+      "updated_at": "2026-11-29T09:01:07.895076982Z"
+    },
+    "fp:2ebfe668601450adce0f05c193685cc64ef20568": {
+      "category": "accepted",
+      "analyzer": "gosec",
+      "rule_id": "G203",
+      "file": "internal/manager/manager.go",
+      "line": 371,
+      "gost_type": "6.3а",
+      "comment": "HTML собирает доверенный администратор (шаблоны), пользовательских данных нет (до 2027-06-01)",
+      "owner": "SGATE",
+      "updated_at": "2026-11-29T09:01:07.943716719Z"
+    },
+    "fp:3334fff1bc6ab7cd8e97319311e951cbbc5f89d1": {
+      "category": "true",
+      "analyzer": "ssa",
+      "rule_id": "sgate-ssa-taint-sql",
+      "file": "internal/core/subscribers.go",
+      "line": 158,
+      "gost_type": "6.3а",
+      "comment": "подтверждено: динамический SQL собирается из пользовательского query",
+      "updated_at": "2026-11-29T09:01:07.864967955Z"
+    },
+    "fp:44c211b61b234749362289779dcdde30947b7db4": {
+      "category": "false",
+      "analyzer": "ssa",
+      "rule_id": "sgate-ssa-taint-ssrf",
+      "file": "internal/bounce/webhooks/ses.go",
+      "line": 237,
+      "gost_type": "6.3а",
+      "comment": "URL из подписанного SNS-уведомления / allowlist Amazon",
+      "updated_at": "2026-11-29T09:01:07.932598248Z"
+    },
+    "fp:5407da4561c02c52d4df48fc43cdfb62aaa80f3f": {
+      "category": "true",
+      "analyzer": "ssa",
+      "rule_id": "sgate-ssa-taint-sql",
+      "file": "internal/core/subscribers.go",
+      "line": 605,
+      "gost_type": "6.3а",
+      "comment": "подтверждено: динамический SQL собирается из пользовательского query",
+      "updated_at": "2026-11-29T09:01:07.872124039Z"
+    },
+    "fp:58698cc0cf546d7c3cbff5538df42297c56771c0": {
+      "category": "accepted",
+      "analyzer": "gosec",
+      "rule_id": "G401",
+      "file": "cmd/init.go",
+      "line": 520,
+      "gost_type": "6.3г",
+      "comment": "md5 используется для версии ассетов, не для безопасности (до 2027-06-01)",
+      "owner": "SGATE",
+      "updated_at": "2026-11-29T09:01:07.910300441Z"
+    },
+    "fp:75780e9a41e84d3a8b4439ee3c5226dc291e1cad": {
+      "category": "true",
+      "analyzer": "ssa",
+      "rule_id": "sgate-ssa-taint-sql",
+      "file": "internal/core/subscribers.go",
+      "line": 587,
+      "gost_type": "6.3а",
+      "comment": "подтверждено: динамический SQL собирается из пользовательского query",
+      "updated_at": "2026-11-29T09:01:07.868175147Z"
+    },
+    "fp:846bf2ad77d9d39e422f7dc1f77bd44d298f0463": {
+      "category": "false",
+      "analyzer": "gosec",
+      "rule_id": "G602",
+      "file": "internal/core/users.go",
+      "line": 229,
+      "gost_type": "6.3в",
+      "comment": "индекс ограничен проверкой длины",
+      "updated_at": "2026-11-29T09:01:07.960039194Z"
+    },
+    "fp:8b3b30daf6e234689b275e37456ed5f49d06eb9e": {
+      "category": "accepted",
+      "analyzer": "gosec",
+      "rule_id": "G306",
+      "file": "cmd/install.go",
+      "line": 301,
+      "gost_type": "6.3г",
+      "comment": "права 0644/0664/0775 на нечувствительные файлы; исправление не требуется (до 2027-06-01)",
+      "owner": "SGATE",
+      "updated_at": "2026-11-29T09:01:07.923075733Z"
+    },
+    "fp:8f65595e22cba2cc153202d8d229a88099f8ad9a": {
+      "category": "true",
+      "analyzer": "ssa",
+      "rule_id": "sgate-ssa-taint-sql",
+      "file": "models/queries.go",
+      "line": 163,
+      "gost_type": "6.3а",
+      "comment": "подтверждено: динамический SQL собирается из пользовательского query",
+      "updated_at": "2026-11-29T09:01:07.892121697Z"
+    },
+    "fp:9f340e63de59467347e326e053c5c5cb7ff47a0b": {
+      "category": "false",
+      "analyzer": "gosec",
+      "rule_id": "G304",
+      "file": "internal/subimporter/importer.go",
+      "line": 426,
+      "gost_type": "6.3а",
+      "comment": "путь из конфигурации/CLI или санитизирован filepath.Base; пользовательского ввода нет",
+      "updated_at": "2026-11-29T09:01:07.957176529Z"
+    },
+    "fp:a2136bda3ec74a1633e8ee4df01ab72d76165b45": {
+      "category": "false",
+      "analyzer": "gosec",
+      "rule_id": "G602",
+      "file": "internal/subimporter/importer.go",
+      "line": 729,
+      "gost_type": "6.3в",
+      "comment": "индекс ограничен проверкой длины",
+      "updated_at": "2026-11-29T09:01:07.962835853Z"
+    },
+    "fp:bc47d70917fdaec32e49b715cb7dd106ad3ae49f": {
+      "category": "false",
+      "analyzer": "gosec",
+      "rule_id": "G304",
+      "file": "internal/media/providers/filesystem/filesystem.go",
+      "line": 37,
+      "gost_type": "6.3а",
+      "comment": "путь из конфигурации/CLI или санитизирован filepath.Base; пользовательского ввода нет",
+      "updated_at": "2026-11-29T09:01:07.946749906Z"
+    },
+    "fp:c126f54bf681c504894acd2edfca51da534525c9": {
+      "category": "false",
+      "analyzer": "gosec",
+      "rule_id": "G107",
+      "file": "internal/bounce/webhooks/ses.go",
+      "line": 97,
+      "gost_type": "6.3а",
+      "comment": "URL из подписанного SNS-уведомления / allowlist Amazon",
+      "updated_at": "2026-11-29T09:01:07.936984277Z"
+    },
+    "fp:c35076928b0fc72e28b847aeabe6ecc93d15161e": {
+      "category": "false",
+      "analyzer": "gosec",
+      "rule_id": "G204",
+      "file": "cmd/init.go",
+      "line": 1046,
+      "gost_type": "6.3а",
+      "comment": "respawn собственного argv, внешнего ввода нет",
+      "updated_at": "2026-11-29T09:01:07.914609345Z"
+    },
+    "fp:c4992b224263a6c09ced4c700858f9089c3258d3": {
+      "category": "false",
+      "analyzer": "gosec",
+      "rule_id": "G203",
+      "file": "cmd/campaigns.go",
+      "line": 772,
+      "gost_type": "6.3а",
+      "comment": "HTML собирается из чисел и конфигурации, пользовательских данных нет",
+      "updated_at": "2026-11-29T09:01:07.90015694Z"
+    },
+    "fp:cbbaa4a3b443bd03acf89e282e7118bcf1b9a802": {
+      "category": "accepted",
+      "analyzer": "gosec",
+      "rule_id": "G404",
+      "file": "internal/messenger/email/email.go",
+      "line": 141,
+      "gost_type": "6.3г",
+      "comment": "math/rand для выбора пула отправки, не для секретов (до 2027-06-01)",
+      "owner": "SGATE",
+      "updated_at": "2026-11-29T09:01:07.886942801Z"
+    },
+    "fp:ec51b98f28b685c5f6615053a3ada5a7d7c238ff": {
+      "category": "false",
+      "analyzer": "ssa",
+      "rule_id": "sgate-ssa-taint-ssrf",
+      "file": "internal/bounce/webhooks/ses.go",
+      "line": 97,
+      "gost_type": "6.3а",
+      "comment": "URL из подписанного SNS-уведомления / allowlist Amazon",
+      "updated_at": "2026-11-29T09:01:07.926352287Z"
+    },
+    "fp:f3b084049534369b0a00fa9f4016068d4912c53f": {
+      "category": "false",
+      "analyzer": "gosec",
+      "rule_id": "G702",
+      "file": "cmd/init.go",
+      "line": 1046,
+      "gost_type": "6.3а",
+      "comment": "respawn собственного argv, внешнего ввода нет",
+      "updated_at": "2026-11-29T09:01:07.861764693Z"
+    },
+    "fp:f4660d5c23778dddc0890ee76544227e8366ed4c": {
+      "category": "false",
+      "analyzer": "gosec",
+      "rule_id": "G203",
+      "file": "cmd/archive.go",
+      "line": 115,
+      "gost_type": "6.3а",
+      "comment": "HTML собирается из чисел и конфигурации, пользовательских данных нет",
+      "updated_at": "2026-11-29T09:01:07.897890684Z"
+    },
+    "fp:fc5a6f6bfcb3290c4db3c707d728f53e2a3fe484": {
+      "category": "accepted",
+      "analyzer": "gosec",
+      "rule_id": "G115",
+      "file": "internal/manager/pipe.go",
+      "line": 145,
+      "gost_type": "6.3б",
+      "comment": "конверсия в int32 в счётчиках/ID: значения ограничены конфигурацией, переполнение недостижимо (до 2027-06-01)",
+      "owner": "SGATE",
+      "updated_at": "2026-11-29T09:01:07.883252446Z"
+    },
+    "fp:ffbce9d117e5c84d9e19b5cb22c08530f5a25b9f": {
+      "category": "accepted",
+      "analyzer": "gosec",
+      "rule_id": "G115",
+      "file": "internal/manager/manager.go",
+      "line": 537,
+      "gost_type": "6.3б",
+      "comment": "конверсия в int32 в счётчиках/ID: значения ограничены конфигурацией, переполнение недостижимо (до 2027-06-01)",
+      "owner": "SGATE",
+      "updated_at": "2026-11-29T09:01:07.878285713Z"
+    }
+  }
+}

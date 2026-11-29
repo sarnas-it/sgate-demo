@@ -1,0 +1,267 @@
+{
+  "version": 1,
+  "marks": {
+    "fp:09245812fcdb97fe2b89d7f750965a72e03cfab2": {
+      "category": "accepted",
+      "analyzer": "gosec",
+      "rule_id": "G204",
+      "file": "internal/executor/executor_unix.go",
+      "line": 31,
+      "gost_type": "6.3а",
+      "comment": "запуск действий — назначение продукта, аргументы проходят проверку (до 2027-06-01)",
+      "owner": "SGATE",
+      "updated_at": "2026-11-29T09:01:08.063892735Z"
+    },
+    "fp:13372ac5bbd864387d5971d54b0217573a61407a": {
+      "category": "accepted",
+      "analyzer": "gosec",
+      "rule_id": "G115",
+      "file": "internal/api/api_queue.go",
+      "line": 34,
+      "gost_type": "6.3б",
+      "comment": "конверсия в int32 в счётчиках/ID: значения ограничены конфигурацией, переполнение недостижимо (до 2027-06-01)",
+      "owner": "SGATE",
+      "updated_at": "2026-11-29T09:01:08.014887248Z"
+    },
+    "fp:15d4a55b742a0fcd6ba8b52712a317a2b071c5cb": {
+      "category": "false",
+      "analyzer": "gosec",
+      "rule_id": "G101",
+      "file": "gen/olivetin/api/v1/apiv1connect/olivetin.connect.go",
+      "line": 92,
+      "gost_type": "6.3г",
+      "comment": "сгенерированный gRPC-код, строка — имя метода",
+      "updated_at": "2026-11-29T09:01:07.972087073Z"
+    },
+    "fp:1739e03df493557bd9f19254900bd1c0543c1b2b": {
+      "category": "accepted",
+      "analyzer": "gosec",
+      "rule_id": "G115",
+      "file": "internal/api/apiActions.go",
+      "line": 223,
+      "gost_type": "6.3б",
+      "comment": "конверсия в int32 в счётчиках/ID: значения ограничены конфигурацией, переполнение недостижимо (до 2027-06-01)",
+      "owner": "SGATE",
+      "updated_at": "2026-11-29T09:01:07.986729653Z"
+    },
+    "fp:43f4344e780fd4debafc6916dc79a443644e1709": {
+      "category": "false",
+      "analyzer": "gosec",
+      "rule_id": "G304",
+      "file": "internal/httpservers/webuiServer.go",
+      "line": 101,
+      "gost_type": "6.3а",
+      "comment": "путь из конфигурации/CLI или санитизирован filepath.Base; пользовательского ввода нет",
+      "updated_at": "2026-11-29T09:01:08.080971668Z"
+    },
+    "fp:4c376f9bd01200f4b28896abe5920263f3df3cfa": {
+      "category": "false",
+      "analyzer": "gosec",
+      "rule_id": "G703",
+      "file": "cmd/config-tool/main.go",
+      "line": 78,
+      "gost_type": "6.3а",
+      "comment": "путь из конфигурации/CLI или санитизирован filepath.Base; пользовательского ввода нет",
+      "updated_at": "2026-11-29T09:01:07.96604375Z"
+    },
+    "fp:6dbd3294f095a354c2d406432797e38406d3ad8a": {
+      "category": "false",
+      "analyzer": "gosec",
+      "rule_id": "G304",
+      "file": "internal/executor/loadlogs.go",
+      "line": 105,
+      "gost_type": "6.3а",
+      "comment": "путь из конфигурации/CLI или санитизирован filepath.Base; пользовательского ввода нет",
+      "updated_at": "2026-11-29T09:01:08.066622982Z"
+    },
+    "fp:7b6ffb600c07d468af91198a109c857e9c25ae2f": {
+      "category": "accepted",
+      "analyzer": "gosec",
+      "rule_id": "G402",
+      "file": "internal/auth/otoauth2/restapi_auth_oauth2.go",
+      "line": 236,
+      "gost_type": "6.3г",
+      "comment": "InsecureSkipVerify включается оператором для self-signed OAuth-провайдера (до 2027-06-01)",
+      "owner": "SGATE",
+      "updated_at": "2026-11-29T09:01:08.023663286Z"
+    },
+    "fp:7b71ee154fa640065c9e75b65022aed38b9047ba": {
+      "category": "false",
+      "analyzer": "gosec",
+      "rule_id": "G304",
+      "file": "internal/filehelper/file_write.go",
+      "line": 17,
+      "gost_type": "6.3а",
+      "comment": "путь из конфигурации/CLI или санитизирован filepath.Base; пользовательского ввода нет",
+      "updated_at": "2026-11-29T09:01:08.074906323Z"
+    },
+    "fp:832330eb6900247516eb18f8f3c2769ce5c4b482": {
+      "category": "false",
+      "analyzer": "gosec",
+      "rule_id": "G304",
+      "file": "internal/configcheck/rebuild.go",
+      "line": 239,
+      "gost_type": "6.3а",
+      "comment": "путь из конфигурации/CLI или санитизирован filepath.Base; пользовательского ввода нет",
+      "updated_at": "2026-11-29T09:01:08.047154614Z"
+    },
+    "fp:84e12e3c1cf0ca8659d6543f152c69baf322088e": {
+      "category": "false",
+      "analyzer": "gosec",
+      "rule_id": "G703",
+      "file": "internal/installationinfo/runtimeinfo.go",
+      "line": 68,
+      "gost_type": "6.3а",
+      "comment": "путь из конфигурации/CLI или санитизирован filepath.Base; пользовательского ввода нет",
+      "updated_at": "2026-11-29T09:01:08.029679376Z"
+    },
+    "fp:89742cbadee1e67e26e31a425d55c4f5e0b132d2": {
+      "category": "false",
+      "analyzer": "gosec",
+      "rule_id": "G304",
+      "file": "scripts/find-flakey-tests-inf/main.go",
+      "line": 201,
+      "gost_type": "6.3а",
+      "comment": "путь из конфигурации/CLI или санитизирован filepath.Base; пользовательского ввода нет",
+      "updated_at": "2026-11-29T09:01:08.090220583Z"
+    },
+    "fp:8cdfc32f2a9bc38f0601b5acbb19db3f9382b246": {
+      "category": "true",
+      "analyzer": "gosec",
+      "rule_id": "G204",
+      "file": "internal/executor/executor_unix.go",
+      "line": 18,
+      "gost_type": "6.3а",
+      "comment": "CVE-2026-75506: неэкранированные output/exitCode попадают в sh -c",
+      "updated_at": "2026-11-29T09:01:08.061066911Z"
+    },
+    "fp:8fee31dcbe081d1306fa1551b7ce9435ee72ff03": {
+      "category": "accepted",
+      "analyzer": "gosec",
+      "rule_id": "G505",
+      "file": "internal/webhooks/auth.go",
+      "line": 5,
+      "gost_type": "6.3г",
+      "comment": "HMAC-SHA1 для legacy-подписи вебхука; совместимость (до 2027-06-01)",
+      "owner": "SGATE",
+      "updated_at": "2026-11-29T09:01:08.084899791Z"
+    },
+    "fp:942beaf831f17d47914755204223ca52d6706fdd": {
+      "category": "accepted",
+      "analyzer": "gosec",
+      "rule_id": "G306",
+      "file": "scripts/find-flakey-tests-inf/main.go",
+      "line": 355,
+      "gost_type": "6.3г",
+      "comment": "права 0644/0664/0775 на нечувствительные файлы; исправление не требуется (до 2027-06-01)",
+      "owner": "SGATE",
+      "updated_at": "2026-11-29T09:01:08.100094737Z"
+    },
+    "fp:9b77afce3517ed6f4553dcccb80b88969394976b": {
+      "category": "false",
+      "analyzer": "gosec",
+      "rule_id": "G304",
+      "file": "internal/auth/otjwt/jwt.go",
+      "line": 104,
+      "gost_type": "6.3а",
+      "comment": "путь из конфигурации/CLI или санитизирован filepath.Base; пользовательского ввода нет",
+      "updated_at": "2026-11-29T09:01:08.043538827Z"
+    },
+    "fp:9e02f1a61e09b6f4dda0c434067bf0ba0508204b": {
+      "category": "accepted",
+      "analyzer": "gosec",
+      "rule_id": "G306",
+      "file": "cmd/config-tool/main.go",
+      "line": 78,
+      "gost_type": "6.3г",
+      "comment": "права 0644/0664/0775 на нечувствительные файлы; исправление не требуется (до 2027-06-01)",
+      "owner": "SGATE",
+      "updated_at": "2026-11-29T09:01:08.040499891Z"
+    },
+    "fp:a4548deaa5bdc2e377d88f4f30b6dd8f71dfd870": {
+      "category": "accepted",
+      "analyzer": "gosec",
+      "rule_id": "G301",
+      "file": "internal/httpservers/webuiServer.go",
+      "line": 87,
+      "gost_type": "6.3г",
+      "comment": "права 0644/0664/0775 на нечувствительные файлы; исправление не требуется (до 2027-06-01)",
+      "owner": "SGATE",
+      "updated_at": "2026-11-29T09:01:08.077771504Z"
+    },
+    "fp:ae7077cdff9df811a7acf71750df04103a0749fe": {
+      "category": "accepted",
+      "analyzer": "gosec",
+      "rule_id": "G302",
+      "file": "scripts/find-flakey-tests-inf/main.go",
+      "line": 201,
+      "gost_type": "6.3г",
+      "comment": "права 0644/0664/0775 на нечувствительные файлы; исправление не требуется (до 2027-06-01)",
+      "owner": "SGATE",
+      "updated_at": "2026-11-29T09:01:08.094183814Z"
+    },
+    "fp:c3be649ffc9798f43ffaaadeb5bc1329ac02ef06": {
+      "category": "accepted",
+      "analyzer": "gosec",
+      "rule_id": "G115",
+      "file": "internal/executor/executor.go",
+      "line": 1182,
+      "gost_type": "6.3б",
+      "comment": "конверсия в int32 в счётчиках/ID: значения ограничены конфигурацией, переполнение недостижимо (до 2027-06-01)",
+      "owner": "SGATE",
+      "updated_at": "2026-11-29T09:01:08.026832166Z"
+    },
+    "fp:cbb7d0bbd7a9d5fa28a73e0c424e28ede2114587": {
+      "category": "accepted",
+      "analyzer": "gosec",
+      "rule_id": "G115",
+      "file": "internal/api/config_issues.go",
+      "line": 11,
+      "gost_type": "6.3б",
+      "comment": "конверсия в int32 в счётчиках/ID: значения ограничены конфигурацией, переполнение недостижимо (до 2027-06-01)",
+      "owner": "SGATE",
+      "updated_at": "2026-11-29T09:01:08.019006212Z"
+    },
+    "fp:e34aaa220ce06d57a11d31318e92ddd1fcca48c6": {
+      "category": "false",
+      "analyzer": "gosec",
+      "rule_id": "G304",
+      "file": "internal/filehelper/file_touch.go",
+      "line": 12,
+      "gost_type": "6.3а",
+      "comment": "путь из конфигурации/CLI или санитизирован filepath.Base; пользовательского ввода нет",
+      "updated_at": "2026-11-29T09:01:08.071452457Z"
+    },
+    "fp:f60355dd28fe3eb85fea883165d3ee964315d0a7": {
+      "category": "false",
+      "analyzer": "gosec",
+      "rule_id": "G304",
+      "file": "internal/entities/entities.go",
+      "line": 103,
+      "gost_type": "6.3а",
+      "comment": "путь из конфигурации/CLI или санитизирован filepath.Base; пользовательского ввода нет",
+      "updated_at": "2026-11-29T09:01:08.05797721Z"
+    },
+    "fp:f7e093a7b313579ad82d79155ea6c14029c3d455": {
+      "category": "accepted",
+      "analyzer": "gosec",
+      "rule_id": "G115",
+      "file": "internal/api/api_entities_list.go",
+      "line": 39,
+      "gost_type": "6.3б",
+      "comment": "конверсия в int32 в счётчиках/ID: значения ограничены конфигурацией, переполнение недостижимо (до 2027-06-01)",
+      "owner": "SGATE",
+      "updated_at": "2026-11-29T09:01:07.993480326Z"
+    },
+    "fp:ff477e84278f7816ee91b8909a6cf1ba8e9c03a7": {
+      "category": "false",
+      "analyzer": "gosec",
+      "rule_id": "G304",
+      "file": "cmd/config-tool/main.go",
+      "line": 74,
+      "gost_type": "6.3а",
+      "comment": "путь из конфигурации/CLI или санитизирован filepath.Base; пользовательского ввода нет",
+      "updated_at": "2026-11-29T09:01:08.032673917Z"
+    }
+  }
+}
