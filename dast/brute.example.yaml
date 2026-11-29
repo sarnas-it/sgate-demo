@@ -1,0 +1,24 @@
+# Перебор пароля по согласованному стенду.
+# Список пользователей и паролей — только тестовые учётки. Перебор «вслепую»
+# по живым пользователям не поддерживается.
+target: http://127.0.0.1:8080
+allowed_hosts: [127.0.0.1]
+max_rps: 2
+
+login:
+  path: /login
+  method: POST
+  # ${username} и ${password} подставляются из списков ниже.
+  body: '{"username":"${username}","password":"${password}"}'
+  headers:
+    Content-Type: application/json
+  success: [200] # по умолчанию любой 2xx
+
+users: [test-user]
+passwords: [123456, password, qwerty, admin, test-user]
+
+# Проверка ограничения попыток: серия неверных паролей. Ожидаемая защита —
+# 429 Too Many Requests или 423 Locked.
+lockout:
+  before: 6
+  expect: [429, 423]

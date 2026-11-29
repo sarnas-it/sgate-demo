@@ -80,6 +80,39 @@ go run ./cmd/sgatedast --scope ../dast/scope.example.yaml --out ../dast/out/urls
 фильтрует по scope. Для SPA вида Juice Shop HTML даёт только ассеты — реальные
 маршруты добавляются из OpenAPI/списка или crawl с браузером (B3+).
 
+## Незакрытые ручки (anon)
+
+```bash
+cd core
+DAST_CONFIRM=1 go run ./cmd/sgatedast anon \
+  -config ../dast/anon.example.yaml -out ../dast/out/anon.json -block high
+```
+
+Запрашивает адреса **без авторизации** и сравнивает с ожиданием: 401/403/редирект —
+закрыто, 2xx — находка `anon-open-endpoint` (high). Адреса берутся из `paths`
+и, если `discover: true`, из HTML, `sitemap.xml` и OpenAPI того же стенда.
+Публичные префиксы (`/login`, `/health`) перечисляются в `allow`, иначе
+страница входа сама станет «незакрытой ручкой».
+
+## Перебор пароля (brute)
+
+```bash
+cd core
+DAST_CONFIRM=1 go run ./cmd/sgatedast brute \
+  -config ../dast/brute.example.yaml -out ../dast/out/brute.json -block high
+```
+
+Две находки:
+
+| Правило | Что значит |
+|---|---|
+| `brute-weak-password` (high) | пользователь вошёл с паролем из списка слабых |
+| `brute-no-lockout` (medium) | после серии неверных паролей нет 429/423 — перебор ничем не ограничен |
+
+Перебор идёт только по списку тестовых пользователей и паролей из конфига —
+«вслепую» по живым учёткам нельзя (см. «Запрещено»). Задержка между запросами
+— `max_rps`. Выданный при входе токен в отчёт не попадает: он маскируется.
+
 ## Запуск ZAP baseline
 
 ```bash

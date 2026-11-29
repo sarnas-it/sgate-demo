@@ -51,6 +51,8 @@ var analyzerNames = map[string]string{
 	"taint":        "SGATE taint · Go",
 	"ssa":          "SGATE SSA · Go",
 	"authz":        "SGATE авторизация",
+	"anon-access":  "SGATE доступ без входа",
+	"brute-force":  "SGATE перебор пароля",
 	"passive-wstg": "SGATE passive",
 }
 
@@ -64,6 +66,8 @@ var analyzerAbout = map[string]string{
 	"taint":        "межпакетный поток данных Go: ввод → опасная операция",
 	"ssa":          "SSA-проход SGATE: косвенные вызовы и память",
 	"authz":        "DAST: матрица ролей, IDOR и права доступа",
+	"anon-access":  "DAST: ручки, которые отвечают без авторизации",
+	"brute-force":  "DAST: слабые пароли и отсутствие блокировки входа",
 	"passive-wstg": "DAST: заголовки, cookie, служебные файлы",
 }
 

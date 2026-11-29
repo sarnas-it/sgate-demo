@@ -1,0 +1,16 @@
+# Поиск ручек, которые отвечают без авторизации.
+# Проверяются только адреса из списка и найденные обходом того же стенда.
+target: http://127.0.0.1:8080
+allowed_hosts: [127.0.0.1]
+max_rps: 2
+
+# Публичные префиксы: страница входа, здоровье, статика.
+allow: [/login, /health, /static, /favicon.ico]
+
+paths:
+  - /api/projects/1
+  - /api/admin/users
+  - /debug/users
+
+# Добавить адреса из HTML, sitemap.xml и OpenAPI того же стенда.
+discover: true
