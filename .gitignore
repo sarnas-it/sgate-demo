@@ -28,6 +28,7 @@ dast/out/
 
 # собранные бинарники в корне (go build ./cmd/... без -o)
 /demoapp
+/core/sgatedast
 /sgatecabinet
 /sgatedast
 /sgate

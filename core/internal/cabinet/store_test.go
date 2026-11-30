@@ -226,3 +226,44 @@ func TestSCAStore(t *testing.T) {
 		t.Fatal("некорректный project id должен отвергаться")
 	}
 }
+
+// Новый DAST-отчёт заменяет результаты только своих сканеров: прогон
+// passive не должен обнулять authz/anon/brute.
+func TestSaveDASTMergesByScanner(t *testing.T) {
+	store, err := NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _, err := store.CreateProject("Demo", "sarnas-it/sgate-demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	passive := []byte(`{"scanners":["passive-wstg"],"findings":[{"analyzer":"passive-wstg","rule_id":"passive-csp","severity":"medium","message":"нет CSP","file":"http://demo/","line":1}]}`)
+	if _, err := store.SaveDAST(p.ID, passive); err != nil {
+		t.Fatal(err)
+	}
+	authz := []byte(`{"scanners":["authz"],"findings":[{"analyzer":"authz","rule_id":"authz-matrix","severity":"high","message":"IDOR","file":"http://demo/api/projects/2","line":1}]}`)
+	if _, err := store.SaveDAST(p.ID, authz); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := store.DAST(p.ID)
+	if len(got.Findings) != 2 {
+		t.Fatalf("после двух сканеров ожидалось 2 находки, получено %d", len(got.Findings))
+	}
+	if len(got.ScannerUpdated) != 2 {
+		t.Errorf("нет свежести по сканерам: %+v", got.ScannerUpdated)
+	}
+
+	// Повторный passive без находок: его находки уходят, authz остаётся.
+	passiveEmpty := []byte(`{"scanners":["passive-wstg"],"findings":[]}`)
+	if _, err := store.SaveDAST(p.ID, passiveEmpty); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = store.DAST(p.ID)
+	if len(got.Findings) != 1 || got.Findings[0].Analyzer != "authz" {
+		t.Fatalf("authz потерян после passive-прогона: %+v", got.Findings)
+	}
+	if !containsString(got.Scanners, "passive-wstg") || !containsString(got.Scanners, "authz") {
+		t.Errorf("список сканеров потерян: %+v", got.Scanners)
+	}
+}

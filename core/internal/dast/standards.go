@@ -198,6 +198,8 @@ type ChecklistItem struct {
 	Analyzers []string // сканеры, которые его проверяют
 	Note      string   // ограничение или пояснение
 	Partial   bool     // пункт проверяется только частично
+	Manual    bool     // автоматической проверки нет
+	Command   string   // команда запуска и загрузки результата
 }
 
 // Checklist строит чек-лист по находкам и списку запущенных сканеров.
@@ -219,75 +221,75 @@ func Checklist(findings []sarif.Finding, scanners []string) []ChecklistItem {
 		{
 			ID: "WSTG-INFO-02", Title: "Отпечаток веб-сервера",
 			Rules:     []string{"passive-server", "passive-powered"},
-			Analyzers: []string{"passive-wstg"},
-			Note:      "версии в заголовках; полная инвентаризация — вручную",
+			Analyzers: []string{"passive-wstg"}, Command: "sgatedast passive -scope dast/scope.example.yaml -cabinet-out /tmp/passive.json && scripts/cabinet-upload.sh dast /tmp/passive.json",
+			Note: "версии в заголовках; полная инвентаризация — вручную",
 		},
 		{
 			ID: "WSTG-CONF-02", Title: "Конфигурация платформы: заголовки безопасности",
 			Rules:     []string{"passive-csp", "passive-xfo", "passive-nosniff", "passive-referrer", "passive-permissions"},
-			Analyzers: []string{"passive-wstg"},
+			Analyzers: []string{"passive-wstg"}, Command: "sgatedast passive -scope dast/scope.example.yaml -cabinet-out /tmp/passive.json && scripts/cabinet-upload.sh dast /tmp/passive.json",
 		},
 		{
 			ID: "WSTG-CONF-07", Title: "HSTS",
-			Rules: []string{"passive-hsts"}, Analyzers: []string{"passive-wstg"},
+			Rules: []string{"passive-hsts"}, Analyzers: []string{"passive-wstg"}, Command: "sgatedast passive -scope dast/scope.example.yaml -cabinet-out /tmp/passive.json && scripts/cabinet-upload.sh dast /tmp/passive.json",
 		},
 		{
 			ID: "WSTG-CONF-04", Title: "Служебные и забытые файлы",
-			Rules: []string{"passive-env", "passive-git"}, Analyzers: []string{"passive-wstg"},
+			Rules: []string{"passive-env", "passive-git"}, Analyzers: []string{"passive-wstg"}, Command: "sgatedast passive -scope dast/scope.example.yaml -cabinet-out /tmp/passive.json && scripts/cabinet-upload.sh dast /tmp/passive.json",
 			Note: "проверяются типовые пути (.env, .git); полный перебор файлов — feroxbuster",
 		},
 		{
 			ID: "WSTG-CONF-05", Title: "Админ-интерфейсы и диагностика",
-			Rules: []string{"passive-server-status", "passive-phpinfo"}, Analyzers: []string{"passive-wstg"},
+			Rules: []string{"passive-server-status", "passive-phpinfo"}, Analyzers: []string{"passive-wstg"}, Command: "sgatedast passive -scope dast/scope.example.yaml -cabinet-out /tmp/passive.json && scripts/cabinet-upload.sh dast /tmp/passive.json",
 			Note: "типовые пути; инвентаризация админок — вручную",
 		},
 		{
 			ID: "WSTG-ATHN-03", Title: "Ограничение попыток входа",
-			Rules: []string{"brute-no-lockout"}, Analyzers: []string{"brute-force"},
+			Rules: []string{"brute-no-lockout"}, Analyzers: []string{"brute-force"}, Command: "DAST_CONFIRM=1 sgatedast brute -config dast/brute.example.yaml -cabinet-out /tmp/brute.json && scripts/cabinet-upload.sh dast /tmp/brute.json",
 		},
 		{
 			ID: "WSTG-ATHN-07", Title: "Политика паролей",
-			Rules: []string{"brute-weak-password"}, Analyzers: []string{"brute-force"},
+			Rules: []string{"brute-weak-password"}, Analyzers: []string{"brute-force"}, Command: "DAST_CONFIRM=1 sgatedast brute -config dast/brute.example.yaml -cabinet-out /tmp/brute.json && scripts/cabinet-upload.sh dast /tmp/brute.json",
 			Note: "проверяется вход с паролями из списка; политика смены — вручную",
 		},
 		{
 			ID: "WSTG-ATHZ-02", Title: "Обход схемы авторизации",
-			Rules: []string{"anon-open-endpoint"}, Analyzers: []string{"anon-access"},
+			Rules: []string{"anon-open-endpoint"}, Analyzers: []string{"anon-access"}, Command: "DAST_CONFIRM=1 sgatedast anon -config dast/anon.example.yaml -cabinet-out /tmp/anon.json && scripts/cabinet-upload.sh dast /tmp/anon.json",
 			Note: "ручки из списка и найденные обходом; скрытые маршруты SPA — вручную",
 		},
 		{
 			ID: "WSTG-ATHZ-03", Title: "Повышение привилегий",
-			Analyzers: []string{"authz"}, Partial: true,
+			Analyzers: []string{"authz"}, Partial: true, Command: "sgatedast authz -matrix dast/authz/tasktracker.example.yaml -cabinet-out /tmp/authz.json && scripts/cabinet-upload.sh dast /tmp/authz.json",
 			Note: "вертикальный доступ проверяется теми же сценариями матрицы; отдельного счётчика нет",
 		},
 		{
 			ID: "WSTG-ATHZ-04", Title: "IDOR (доступ к чужим объектам)",
-			Rules: []string{"authz-matrix"}, Analyzers: []string{"authz"},
+			Rules: []string{"authz-matrix"}, Analyzers: []string{"authz"}, Command: "sgatedast authz -matrix dast/authz/tasktracker.example.yaml -cabinet-out /tmp/authz.json && scripts/cabinet-upload.sh dast /tmp/authz.json",
 		},
 		{
 			ID: "WSTG-SESS-02", Title: "Атрибуты cookie",
 			Rules:     []string{"passive-cookie-secure", "passive-cookie-httponly"},
-			Analyzers: []string{"passive-wstg"},
+			Analyzers: []string{"passive-wstg"}, Command: "sgatedast passive -scope dast/scope.example.yaml -cabinet-out /tmp/passive.json && scripts/cabinet-upload.sh dast /tmp/passive.json",
 		},
 		{
-			ID: "WSTG-INPV-01", Title: "Отражённые XSS и инъекции",
+			ID: "WSTG-INPV-01", Title: "Отражённые XSS и инъекции", Manual: true,
 			Note: "нужны активные payload'ы по согласованному стенду",
 		},
 		{
-			ID: "WSTG-ERRH-01", Title: "Обработка ошибок",
+			ID: "WSTG-ERRH-01", Title: "Обработка ошибок", Manual: true,
 			Note: "нужны намеренно сломанные запросы",
 		},
 		{
-			ID: "WSTG-BUSL-01", Title: "Бизнес-логика",
+			ID: "WSTG-BUSL-01", Title: "Бизнес-логика", Manual: true,
 			Note: "нужны сценарии и тестовые данные заказчика",
 		},
 		{
-			ID: "WSTG-CLNT-01", Title: "Клиентская часть (DOM-XSS, postMessage)",
+			ID: "WSTG-CLNT-01", Title: "Клиентская часть (DOM-XSS, postMessage)", Manual: true,
 			Note: "нужен браузерный crawl",
 		},
 		{
 			ID: "WSTG-APIT-01", Title: "API",
-			Analyzers: []string{"zap-baseline", "zap-full", "nuclei", "feroxbuster"}, Partial: true,
+			Analyzers: []string{"zap-baseline", "zap-full", "nuclei", "feroxbuster"}, Partial: true, Command: "sgatedast scan -scope dast/scope.example.yaml -scanners dast/scanners.yaml -id zap-baseline -out dast/out -confirm",
 			Note: "пути и схемы; права — только по согласованному описанию API",
 		},
 	}

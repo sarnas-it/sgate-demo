@@ -48,6 +48,9 @@ details.orig summary{cursor:pointer;color:var(--muted)}
 .ev{margin-top:4px;padding:8px 10px;background:#f8fafc;border:1px solid var(--line);border-radius:6px}
 .ev .lbl{font-weight:600;color:#334155}
 .std{margin-top:3px;font-size:11.5px}
+details.howto{margin-top:5px;font-size:12px}
+details.howto summary{cursor:pointer;color:#2563eb}
+details.howto pre{margin:6px 0 2px;padding:8px;background:#f8fafc;border:1px solid var(--line);border-radius:6px;font:11.5px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-word}
 .curl{margin-top:8px}
 .curl textarea{width:100%;margin:4px 0 2px;padding:8px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;resize:vertical;min-width:0}
 .ev pre{margin:6px 0 2px;padding:8px;background:#0f172a;color:#e2e8f0;border-radius:6px;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto}
@@ -420,6 +423,7 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <h2>DAST</h2>
 {{if .HasDAST}}
 <div class="legend">Последний отчёт от {{date .DASTStats.Updated}}. Сканеры: {{range .DASTStats.Scanners}}<code>{{.}}</code> {{end}}</div>
+{{if .DAST.ScannerUpdated}}<div class="muted">Свежесть по сканерам: {{range $k, $v := .DAST.ScannerUpdated}}{{analyzerName $k}} — {{date $v}}; {{end}}результаты обновляются по сканерам и не затирают друг друга.</div>{{end}}
 <div class="chips">
 <span class="chip {{if .DASTStats.ATHZ}}sev-low{{else}}sev-med{{end}}">ATHZ: {{if .DASTStats.ATHZ}}проверено{{else}}не проверено{{end}}</span>
 <span class="chip sev-crit">критично {{.DASTStats.Critical}}</span>
@@ -468,7 +472,13 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <tbody>
 {{range .WGTCoverage}}
 <tr>
-<td>{{.ID}} — {{.Title}}</td>
+<td>{{.ID}} — {{.Title}}
+{{if .Command}}<details class="howto"><summary>как запустить</summary>
+<pre>{{.Command}}</pre>
+<div class="muted">Команда для инженера SGATE: кабинет не сканирует адреса сам. Нужны <code>CABINET_URL</code> и <code>CABINET_TOKEN</code> проекта. Загрузка обновит только этот сканер — остальные останутся как были.</div>
+</details>{{end}}
+{{if .Manual}}<div class="muted">автоматической проверки нет — только вручную</div>{{end}}
+</td>
 <td><span class="chip {{statusClass .Status}}">{{.Status}}</span></td>
 <td class="muted">{{.Reason}}</td>
 </tr>
