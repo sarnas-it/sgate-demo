@@ -238,7 +238,7 @@ func TestBasePathLinks(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
-	for _, want := range []string{`href="/sgate/runs/`, `action="/sgate/logout"`, `href="/sgate/projects"`} {
+	for _, want := range []string{`href="/sgate/projects/`, `action="/sgate/logout"`, `href="/sgate/projects"`} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("нет префикса в ссылке %q", want)
 		}
@@ -674,5 +674,19 @@ func TestIndexPerProjectEnv(t *testing.T) {
 	}
 	if !strings.Contains(page, "последние 5 на проект") {
 		t.Error("нет подписи про историю из настройки")
+	}
+}
+
+// В строке запуска одна ссылка — на страницу проекта. Прямых ссылок на
+// запуск с главной нет: маршрут «проект → запуски» и есть навигация.
+func TestIndexOneLinkPerRunRow(t *testing.T) {
+	env := setupEnv(t)
+	admin := login(t, env.ts, "admin@example.com", "admin-pass-12")
+	_, page := fetch(t, admin, env.ts.URL+"/")
+	if strings.Contains(page, "/runs/") {
+		t.Error("на главной осталась прямая ссылка на запуск")
+	}
+	if !strings.Contains(page, "/projects/"+env.pa.ID) {
+		t.Error("нет ссылки на страницу проекта")
 	}
 }
