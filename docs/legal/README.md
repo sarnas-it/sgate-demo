@@ -8,6 +8,7 @@
 
 - оферта — https://sarnas.ru/legal/offer
 - политика обработки данных — https://sarnas.ru/legal/privacy
+- согласие — https://sarnas.ru/legal/consent
 - SLA — https://sarnas.ru/legal/sla
 - индекс документов — https://sarnas.ru/legal
 
