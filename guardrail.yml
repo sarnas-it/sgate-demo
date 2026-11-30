@@ -26,7 +26,7 @@ ignore:
       reason: "служебный адрес git config в smoke-проверке, не ПДн"
     - rule: phone_ru
       path: "core/internal/cabinet/*_test.go"
-      reason: "секрет RFC 6238 «12345678901234567890» в тесте TOTP, не телефон"
+      reason: "секрет из вектора RFC 6238 в тесте TOTP, не телефон"
     - rule: email
       path: "core/internal/cabinet/*_test.go"
       reason: "тестовые адреса в unit-тестах кабинета, не ПДн"
