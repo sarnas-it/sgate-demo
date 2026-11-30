@@ -96,6 +96,20 @@ func login(t *testing.T, ts *httptest.Server, email, password string) *http.Clie
 	jar, _ := cookiejar.New(nil)
 	c := &http.Client{Jar: jar}
 	resp := postLogin(t, c, ts.URL, email, password)
+	// Новый пользователь сначала принимает согласие на обработку ПДн.
+	if strings.HasSuffix(resp.Request.URL.Path, "/consent") {
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		m := csrfRe.FindStringSubmatch(string(body))
+		if m == nil {
+			t.Fatal("нет csrf на странице согласия")
+		}
+		var err error
+		resp, err = c.PostForm(ts.URL+"/consent", url.Values{"csrf": {m[1]}, "agree": {"on"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || !strings.HasSuffix(resp.Request.URL.Path, "/") {
 		t.Fatalf("вход %s: код %d, url %s", email, resp.StatusCode, resp.Request.URL.Path)
@@ -213,6 +227,9 @@ func TestBasePathLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := store.AcceptConsent(admin.ID, ConsentVersion, "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
 	p, _, err := store.CreateProject("Alpha", "github.com/acme/a")
 	if err != nil {
 		t.Fatal(err)
@@ -266,6 +283,9 @@ func TestRunPageHumanReadable(t *testing.T) {
 	}
 	admin, err := store.BootstrapAdmin("admin@example.com", "admin-pass-12")
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AcceptConsent(admin.ID, ConsentVersion, "127.0.0.1"); err != nil {
 		t.Fatal(err)
 	}
 	p, _, err := store.CreateProject("Demo", "sarnas-it/sgate-demo")
@@ -1063,5 +1083,66 @@ func TestTwoFactorLockout(t *testing.T) {
 	resp.Body.Close()
 	if !strings.HasSuffix(resp.Request.URL.Path, "/login") {
 		t.Errorf("после блокировки /login/2fa не увёл на вход: %s", resp.Request.URL.Path)
+	}
+}
+
+// Без согласия на обработку ПДн кабинет закрыт; согласие фиксируется
+// с версией, временем и IP.
+func TestConsentGate(t *testing.T) {
+	store, err := NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, err := store.BootstrapAdmin("admin@example.com", "admin-pass-12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(store, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+	resp := postLogin(t, c, ts.URL, "admin@example.com", "admin-pass-12")
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.HasSuffix(resp.Request.URL.Path, "/consent") {
+		t.Fatalf("без согласия ожидалась /consent, url %s", resp.Request.URL.Path)
+	}
+	if !strings.Contains(string(body), "Согласие на обработку") {
+		t.Fatalf("нет страницы согласия:\n%s", body)
+	}
+
+	// Без галочки согласие не принимается.
+	m := csrfRe.FindStringSubmatch(string(body))
+	resp, err = c.PostForm(ts.URL+"/consent", url.Values{"csrf": {m[1]}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(body), "Без согласия доступ") {
+		t.Fatal("согласие принято без подтверждения")
+	}
+
+	// С галочкой — доступ открывается.
+	m = csrfRe.FindStringSubmatch(string(body))
+	resp, err = c.PostForm(ts.URL+"/consent", url.Values{"csrf": {m[1]}, "agree": {"on"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if !strings.HasSuffix(resp.Request.URL.Path, "/") {
+		t.Fatalf("после согласия не пустило: %s", resp.Request.URL.Path)
+	}
+	if code, _ := fetch(t, c, ts.URL+"/"); code != http.StatusOK {
+		t.Errorf("главная после согласия: код %d", code)
+	}
+	got, _ := store.UserByID(admin.ID)
+	if got.ConsentVersion != ConsentVersion || got.ConsentAt.IsZero() || got.ConsentIP == "" {
+		t.Errorf("согласие не зафиксировано: %+v", got)
 	}
 }

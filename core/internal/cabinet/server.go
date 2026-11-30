@@ -29,6 +29,10 @@ const (
 	twoFACookie   = "sgate_2fa"
 )
 
+// ConsentVersion — версия согласия на обработку ПДн. Меняется вместе с
+// документом; после смены пользователи подтверждают согласие заново.
+const ConsentVersion = "2026-11-30"
+
 // pending2FA — пароль проверен, но второй фактор ещё нет. Живёт 5 минут.
 type pending2FA struct {
 	UserID   string
@@ -162,6 +166,9 @@ func (s *Server) Handler() http.Handler {
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
 	mux.HandleFunc("GET /login", s.handleLoginPage)
+	mux.HandleFunc("GET /consent", s.handleConsentPage)
+	mux.HandleFunc("POST /consent", s.post(s.handleConsentSubmit))
+
 	mux.HandleFunc("GET /login/2fa", s.handle2FAPage)
 	mux.HandleFunc("POST /login/2fa", s.post(s.handle2FASubmit))
 	mux.HandleFunc("GET /reset/{token}", s.handleResetPage)
@@ -204,7 +211,68 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/runs/{id}", s.handleGetAPI)
 
 	mux.HandleFunc("GET /metrics", s.handleMetrics)
-	return s.observe(mux)
+	return s.observe(s.consentGate(mux))
+}
+
+// needsConsent — пользователь не принимал текущую версию согласия.
+func needsConsent(u User) bool {
+	return u.ConsentVersion != ConsentVersion
+}
+
+// consentGate не пускает в кабинет без согласия на обработку ПДн.
+// Исключения: сама страница согласия, выход, служебные и API-пути.
+func (s *Server) consentGate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		if p == "/consent" || p == "/logout" || p == "/healthz" || p == "/metrics" ||
+			strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/reset/") ||
+			p == "/login" || p == "/login/2fa" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if u, ok := s.currentUser(r); ok && needsConsent(u) {
+			http.Redirect(w, r, s.base+"/consent", http.StatusSeeOther)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// handleConsentPage — отдельное согласие при первом входе.
+func (s *Server) handleConsentPage(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	s.render(w, r, "consent", map[string]any{
+		"Title": "Согласие на обработку персональных данных",
+		"User":  u, "IsAdmin": u.Role == "admin", "Version": ConsentVersion,
+	})
+}
+
+func (s *Server) handleConsentSubmit(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	if r.FormValue("agree") != "on" {
+		s.render(w, r, "consent", map[string]any{
+			"Title": "Согласие на обработку персональных данных",
+			"User":  u, "IsAdmin": u.Role == "admin", "Version": ConsentVersion,
+			"Error": "Без согласия доступ к кабинету невозможен.",
+		})
+		return
+	}
+	if err := s.store.AcceptConsent(u.ID, ConsentVersion, clientIP(r)); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.audit.Add(AuditEntry{Actor: u.Email, IP: clientIP(r), Action: "consent.accept", Target: ConsentVersion, Result: "ok"})
+	http.Redirect(w, r, s.base+"/", http.StatusSeeOther)
 }
 
 // --- аутентификация ---

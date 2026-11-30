@@ -67,6 +67,13 @@ Bearer-токену и CSRF не требует.
 
 Журнал: `login.2fa.required`, `login.2fa.failed`, `2fa.enable`, `2fa.disable`.
 
+## Согласие на обработку ПДн
+
+Без принятия текущей версии согласия кабинет закрыт: любой путь, кроме самой
+страницы согласия и выхода, уводит на `/consent`. При принятии фиксируются
+версия документа (`ConsentVersion`), дата, время и IP; запись — в журнале
+(`consent.accept`). Новая версия документа требует согласия заново.
+
 ## Журнал действий
 
 `data/audit.log` — JSONL, дописывается без перезаписи состояния:
@@ -78,7 +85,8 @@ Bearer-токену и CSRF не требует.
 
 Пишутся: `login.success`, `login.failure`, `login.blocked`, `logout`,
 `project.create`, `project.rotate`, `user.create`, `user.projects`,
-`password.change`. Пароли и токены в журнал не попадают.
+`password.change`, `password.reset.create/use`, `2fa.enable/disable`,
+`consent.accept`. Пароли и токены в журнал не попадают.
 
 Просмотр — «журнал» в шапке (только admin, последние 200 записей).
 Файл входит в ежедневный бэкап вместе с `data/`.

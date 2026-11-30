@@ -59,6 +59,12 @@ type User struct {
 	TOTPSecret     string   `json:"totp_secret,omitempty"`
 	TOTPEnabled    bool     `json:"totp_enabled,omitempty"`
 	RecoveryHashes []string `json:"recovery_hashes,omitempty"`
+
+	// Согласие на обработку ПДн: версия документа, когда и с какого IP
+	// принято. Новая версия документа требует согласия заново.
+	ConsentVersion string    `json:"consent_version,omitempty"`
+	ConsentAt      time.Time `json:"consent_at,omitempty"`
+	ConsentIP      string    `json:"consent_ip,omitempty"`
 }
 
 // Session — серверная сессия; в state.json лежит хеш токена.
@@ -1067,6 +1073,26 @@ func (s *FileStore) DisableTOTP(userID, password, code string) error {
 		u.TOTPEnabled = false
 		u.TOTPSecret = ""
 		u.RecoveryHashes = nil
+		return s.persistLocked()
+	}
+	return ErrNotFound
+}
+
+// AcceptConsent фиксирует согласие на обработку ПДн: версию документа,
+// время и адрес. Согласие должно быть доказуемым.
+func (s *FileStore) AcceptConsent(userID, version, ip string) error {
+	if strings.TrimSpace(version) == "" {
+		return fmt.Errorf("%w: версия согласия", ErrInvalid)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.st.Users {
+		if s.st.Users[i].ID != userID {
+			continue
+		}
+		s.st.Users[i].ConsentVersion = version
+		s.st.Users[i].ConsentAt = time.Now().UTC()
+		s.st.Users[i].ConsentIP = ip
 		return s.persistLocked()
 	}
 	return ErrNotFound
