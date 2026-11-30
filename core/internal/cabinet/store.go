@@ -68,6 +68,14 @@ type state struct {
 	Users    []User             `json:"users"`
 	Projects []Project          `json:"projects"`
 	Sessions map[string]Session `json:"sessions"`
+	// Resets — одноразовые токены сброса пароля (в файле только хеши).
+	Resets map[string]Reset `json:"resets,omitempty"`
+}
+
+// Reset — токен сброса пароля: кто и до какого времени.
+type Reset struct {
+	UserID  string    `json:"user_id"`
+	Expires time.Time `json:"expires"`
 }
 
 // StateVersion — текущая версия формата state.json.
@@ -113,7 +121,7 @@ func NewFileStore(dir string) (*FileStore, error) {
 		return nil, fmt.Errorf("хранилище: %w", err)
 	}
 	s := &FileStore{dir: dir, sessions: sessionLife}
-	s.st = state{Version: StateVersion, Sessions: map[string]Session{}}
+	s.st = state{Version: StateVersion, Sessions: map[string]Session{}, Resets: map[string]Reset{}}
 	raw, err := os.ReadFile(filepath.Join(dir, "state.json"))
 	if err == nil {
 		var loaded state
@@ -123,6 +131,9 @@ func NewFileStore(dir string) (*FileStore, error) {
 		s.st = loaded
 		if s.st.Sessions == nil {
 			s.st.Sessions = map[string]Session{}
+		}
+		if s.st.Resets == nil {
+			s.st.Resets = map[string]Reset{}
 		}
 		switch {
 		case s.st.Version > StateVersion:
@@ -831,4 +842,94 @@ func (s *FileStore) CleanupRetention(maxAge time.Duration, maxPerProject int) (i
 		}
 	}
 	return removed, nil
+}
+
+// CreatePasswordReset выпускает одноразовый токен сброса пароля.
+// Ссылку с токеном администратор передаёт пользователю сам: почтовой
+// рассылки у кабинета нет, а «показать один раз» — честнее письма.
+func (s *FileStore) CreatePasswordReset(userID string, ttl time.Duration) (string, time.Time, error) {
+	if ttl <= 0 {
+		ttl = time.Hour
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	found := false
+	for _, u := range s.st.Users {
+		if u.ID == userID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return "", time.Time{}, ErrNotFound
+	}
+	// Старые токены пользователя больше не действуют: активна последняя
+	// ссылка, чтобы забытый черновик не остался рабочим.
+	for key, r := range s.st.Resets {
+		if r.UserID == userID {
+			delete(s.st.Resets, key)
+		}
+	}
+	token := randomToken(32)
+	expires := time.Now().UTC().Add(ttl)
+	s.st.Resets[sha256Hex(token)] = Reset{UserID: userID, Expires: expires}
+	if err := s.persistLocked(); err != nil {
+		return "", time.Time{}, err
+	}
+	return token, expires, nil
+}
+
+// ConsumePasswordReset меняет пароль по токену и удаляет токен.
+func (s *FileStore) ConsumePasswordReset(token, next string) (User, error) {
+	if err := ValidatePassword(next); err != nil {
+		return User{}, err
+	}
+	key := sha256Hex(token)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.st.Resets[key]
+	if !ok {
+		return User{}, ErrNotFound
+	}
+	if time.Now().After(r.Expires) {
+		delete(s.st.Resets, key)
+		_ = s.persistLocked()
+		return User{}, ErrNotFound
+	}
+	for i := range s.st.Users {
+		if s.st.Users[i].ID != r.UserID {
+			continue
+		}
+		hash, err := bcrypt.GenerateFromPassword([]byte(next), passwordCost)
+		if err != nil {
+			return User{}, err
+		}
+		s.st.Users[i].PasswordHash = string(hash)
+		delete(s.st.Resets, key)
+		// Сброс пароля завершает все сеансы: старый доступ больше не нужен.
+		for sessKey, sess := range s.st.Sessions {
+			if sess.UserID == r.UserID {
+				delete(s.st.Sessions, sessKey)
+			}
+		}
+		if err := s.persistLocked(); err != nil {
+			return User{}, err
+		}
+		u := s.st.Users[i]
+		u.PasswordHash = ""
+		return u, nil
+	}
+	return User{}, ErrNotFound
+}
+
+// ResetValid проверяет, что ссылка ещё действительна (для страницы формы).
+func (s *FileStore) ResetValid(token string) bool {
+	key := sha256Hex(token)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.st.Resets[key]
+	if !ok || time.Now().After(r.Expires) {
+		return false
+	}
+	return true
 }

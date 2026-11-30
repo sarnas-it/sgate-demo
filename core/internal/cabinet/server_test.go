@@ -808,3 +808,109 @@ func TestProjectPDFMinimal(t *testing.T) {
 		t.Fatalf("пустой отчёт: %d байт", buf.Len())
 	}
 }
+
+// Администратор выпускает ссылку, пользователь меняет пароль, ссылка
+// работает один раз и завершает старые сеансы.
+func TestPasswordResetFlow(t *testing.T) {
+	env := setupEnv(t)
+	var viewerID string
+	for _, u := range env.store.ListUsers() {
+		if u.Email == "viewer@example.com" {
+			viewerID = u.ID
+		}
+	}
+	if viewerID == "" {
+		t.Fatal("viewer не найден")
+	}
+	admin := login(t, env.ts, "admin@example.com", "admin-pass-12")
+
+	_, page := fetch(t, admin, env.ts.URL+"/admin/users/"+viewerID)
+	m := csrfRe.FindStringSubmatch(page)
+	if m == nil {
+		t.Fatal("нет csrf на странице пользователя")
+	}
+	resp, err := admin.PostForm(env.ts.URL+"/admin/users/"+viewerID+"/reset", url.Values{"csrf": {m[1]}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	linkRe := regexp.MustCompile(`/reset/([0-9a-f]{64})`)
+	link := linkRe.FindStringSubmatch(string(body))
+	if link == nil {
+		t.Fatalf("нет ссылки сброса на странице:\n%s", body)
+	}
+	token := link[1]
+
+	// Форма сброса и новый пароль (с cookie-jar: CSRF — пара cookie+поле).
+	jar, _ := cookiejar.New(nil)
+	anon := &http.Client{Jar: jar}
+	resetPage, err := anon.Get(env.ts.URL + "/reset/" + token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rp, _ := io.ReadAll(resetPage.Body)
+	resetPage.Body.Close()
+	if resetPage.StatusCode != http.StatusOK || !strings.Contains(string(rp), "Новый пароль") {
+		t.Fatalf("страница сброса: код %d", resetPage.StatusCode)
+	}
+	m = csrfRe.FindStringSubmatch(string(rp))
+	if m == nil {
+		t.Fatal("нет csrf на странице сброса")
+	}
+	resp, err = anon.PostForm(env.ts.URL+"/reset/"+token, url.Values{
+		"csrf": {m[1]}, "new": {"viewer-new-pass-12"}, "confirm": {"viewer-new-pass-12"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.HasSuffix(resp.Request.URL.Path, "/login") {
+		t.Fatalf("после сброса: код %d, url %s", resp.StatusCode, resp.Request.URL.Path)
+	}
+	login(t, env.ts, "viewer@example.com", "viewer-new-pass-12")
+
+	// Ссылка одноразовая.
+	again, err := anon.Get(env.ts.URL + "/reset/" + token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ab, _ := io.ReadAll(again.Body)
+	again.Body.Close()
+	if !strings.Contains(string(ab), "недействительна") {
+		t.Error("повторная ссылка не помечена недействительной")
+	}
+
+	// Не админ не может выпускать ссылки.
+	vi := login(t, env.ts, "viewer@example.com", "viewer-new-pass-12")
+	if resp, err := vi.PostForm(env.ts.URL+"/admin/users/"+viewerID+"/reset", url.Values{}); err == nil && resp.StatusCode != http.StatusForbidden {
+		t.Errorf("viewer выпустил ссылку: код %d", resp.StatusCode)
+	}
+}
+
+// Инструкция подключения: переменные и примеры есть, токен не светится.
+func TestProjectConnectPage(t *testing.T) {
+	env := setupEnv(t)
+	admin := login(t, env.ts, "admin@example.com", "admin-pass-12")
+	code, page := fetch(t, admin, env.ts.URL+"/projects/"+env.pa.ID+"/connect")
+	if code != http.StatusOK {
+		t.Fatalf("страница подключения: код %d", code)
+	}
+	for _, want := range []string{
+		"CABINET_URL=", "SGATE_CABINET_TOKEN", "scripts/cabinet-upload.sh",
+		"SGATE SAST", "зависимости", "DAST", "github.com/acme/a",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("инструкция не содержит %q", want)
+		}
+	}
+
+	// Чужой проект инструкцию не отдаёт.
+	if _, err := env.store.CreateUser("nope@example.com", "nope-pass-12", "viewer", []string{env.pb.ID}); err != nil {
+		t.Fatal(err)
+	}
+	other := login(t, env.ts, "nope@example.com", "nope-pass-12")
+	if code, _ := fetch(t, other, env.ts.URL+"/projects/"+env.pa.ID+"/connect"); code != http.StatusNotFound {
+		t.Errorf("чужая инструкция: код %d, ожидался 404", code)
+	}
+}
