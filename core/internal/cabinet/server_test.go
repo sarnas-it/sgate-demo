@@ -3,6 +3,7 @@ package cabinet
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -13,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"code.sarnas.ru/sgate/internal/sarif"
 )
@@ -598,5 +600,79 @@ func TestMetrics(t *testing.T) {
 	admin := login(t, env.ts, "admin@example.com", "admin-pass-12")
 	if code, _ := fetch(t, admin, env.ts.URL+"/metrics"); code != http.StatusOK {
 		t.Errorf("метрики для админа: код %d", code)
+	}
+}
+
+// Главная: фильтр по проекту и история «последние N на проект» (по умолчанию 3).
+func TestIndexPerProjectAndFilter(t *testing.T) {
+	env := setupEnv(t)
+	base := time.Now().UTC()
+	for i := 1; i <= 5; i++ {
+		r := sampleRun(fmt.Sprintf("run-a%d", i))
+		r.Meta.Started = base.Add(time.Duration(i) * time.Minute)
+		if _, err := env.store.SaveRun(env.pa.ID, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	admin := login(t, env.ts, "admin@example.com", "admin-pass-12")
+
+	_, page := fetch(t, admin, env.ts.URL+"/")
+	for _, want := range []string{"run-a3", "run-a4", "run-a5"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("по умолчанию нет свежего запуска %s", want)
+		}
+	}
+	if strings.Contains(page, "run-a2") {
+		t.Error("по умолчанию показан запуск старше третьего")
+	}
+	if !strings.Contains(page, "последние 3 на проект") {
+		t.Error("нет подписи про историю по умолчанию")
+	}
+
+	// per=10 — история длиннее.
+	_, page = fetch(t, admin, env.ts.URL+"/?per=10")
+	if !strings.Contains(page, "run-a1") {
+		t.Error("per=10 не показал старые запуски")
+	}
+
+	// Фильтр по проекту: только Beta, без запусков Alpha.
+	_, page = fetch(t, admin, env.ts.URL+"/?project="+env.pb.ID)
+	if !strings.Contains(page, "run-b") {
+		t.Error("фильтр не показал запуск выбранного проекта")
+	}
+	if strings.Contains(page, "run-a5") || strings.Contains(page, "run-a3") {
+		t.Error("фильтр показал запуски другого проекта")
+	}
+
+	// Чужой проект для viewer — 404, а не пустой список.
+	vi := login(t, env.ts, "viewer@example.com", "viewer-pass-12")
+	if code, _ := fetch(t, vi, env.ts.URL+"/?project="+env.pb.ID); code != http.StatusNotFound {
+		t.Errorf("чужой проект в фильтре: код %d, ожидался 404", code)
+	}
+	// Свой проект viewer видит.
+	if code, page := fetch(t, vi, env.ts.URL+"/?project="+env.pa.ID); code != http.StatusOK || !strings.Contains(page, "run-a5") {
+		t.Errorf("свой проект в фильтре: код %d", code)
+	}
+}
+
+// SGATE_INDEX_PER меняет, сколько запусков на проект показывать по умолчанию.
+func TestIndexPerProjectEnv(t *testing.T) {
+	t.Setenv("SGATE_INDEX_PER", "5")
+	env := setupEnv(t)
+	base := time.Now().UTC()
+	for i := 1; i <= 5; i++ {
+		r := sampleRun(fmt.Sprintf("run-c%d", i))
+		r.Meta.Started = base.Add(time.Duration(i) * time.Minute)
+		if _, err := env.store.SaveRun(env.pa.ID, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	admin := login(t, env.ts, "admin@example.com", "admin-pass-12")
+	_, page := fetch(t, admin, env.ts.URL+"/")
+	if !strings.Contains(page, "run-c1") {
+		t.Error("SGATE_INDEX_PER=5 не показал пятый с конца запуск")
+	}
+	if !strings.Contains(page, "последние 5 на проект") {
+		t.Error("нет подписи про историю из настройки")
 	}
 }

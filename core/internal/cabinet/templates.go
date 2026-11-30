@@ -97,6 +97,22 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <main>
 <div class="card">
 <h1>Запуски</h1>
+<form method="get" action="{{url "/"}}" class="stack">
+<label>Проект
+<select name="project">
+<option value="">все проекты</option>
+{{range .Projects}}<option value="{{.ID}}" {{if eq $.SelectedProject .ID}}selected{{end}}>{{.Name}}</option>{{end}}
+</select>
+</label>
+<label>История
+<select name="per">
+{{range .PerOptions}}<option value="{{.}}" {{if eq $.Per .}}selected{{end}}>последние {{.}} на проект</option>{{end}}
+</select>
+</label>
+<button class="primary" type="submit">Показать</button>
+{{if .SelectedProject}}<a href="{{url "/"}}?per={{.Per}}">сбросить проект</a>{{end}}
+</form>
+<div class="legend">Показаны последние {{.Per}} запуска каждого проекта. Полная история — на странице проекта.</div>
 {{if .Runs}}
 <table>
 <thead><tr><th>Проект</th><th>Репозиторий</th><th>Когда</th><th>Находок</th><th>Критично</th><th>Высоких</th><th>Средних</th><th>Низких</th></tr></thead>
