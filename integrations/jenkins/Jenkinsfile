@@ -1,0 +1,15 @@
+pipeline {
+  agent any
+  environment {
+    CABINET_URL   = credentials('sgate-cabinet-url')
+    CABINET_TOKEN = credentials('sgate-cabinet-token')
+  }
+  stages {
+    stage('SGATE') {
+      steps {
+        sh 'sgate -repo . -config analyzers.yaml -format sarif -block high --record runs || true'
+        sh 'sgate upload -kind run -path runs'
+      }
+    }
+  }
+}

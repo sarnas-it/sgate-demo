@@ -1,0 +1,14 @@
+stages: [security]
+
+sgate:
+  stage: security
+  image: golang:1.24
+  variables:
+    CABINET_URL: $SGATE_CABINET_URL
+    CABINET_TOKEN: $SGATE_CABINET_TOKEN
+  script:
+    - sgate -repo . -config analyzers.yaml -format sarif -block high --record runs
+    - sgate upload -kind run -path runs
+  artifacts:
+    when: always
+    paths: [runs, sgate.sarif]

@@ -617,42 +617,17 @@ CABINET_TOKEN=&lt;токен проекта&gt;</pre>
 </div>
 
 <div class="card">
-<h2>2. SAST: запуск и загрузка</h2>
-<pre>- name: SGATE SAST
-  env:
-    CABINET_URL: {{ "${{ secrets.SGATE_CABINET_URL }}" }}
-    CABINET_TOKEN: {{ "${{ secrets.SGATE_CABINET_TOKEN }}" }}
-  run: |
-    sgate -repo . -config analyzers.yaml -format sarif --record runs
-    scripts/cabinet-upload.sh run runs</pre>
-<div class="muted">Запуск появится на странице проекта: находки, ссылки на код, отчёт PDF.</div>
+<h2>2. Конфигурация CI</h2>
+<div class="legend">Выберите систему сборки: файл и содержимое готовы к копированию. Нужны бинарники SGATE в PATH (sgate, deps, для DAST — sgatedast).</div>
+{{range .Integrations}}
+<details class="howto"><summary>{{.Name}} · <code>{{.File}}</code></summary>
+<pre>{{.Snippet}}</pre>
+</details>
+{{end}}
 </div>
 
 <div class="card">
-<h2>3. Зависимости (SCA)</h2>
-<pre>- name: SGATE SCA
-  env:
-    CABINET_URL: {{ "${{ secrets.SGATE_CABINET_URL }}" }}
-    CABINET_TOKEN: {{ "${{ secrets.SGATE_CABINET_TOKEN }}" }}
-  run: |
-    deps scan --repo . --json sca.json
-    scripts/cabinet-upload.sh sca sca.json</pre>
-</div>
-
-<div class="card">
-<h2>4. DAST (по согласованному стенду)</h2>
-<pre>- name: SGATE DAST
-  env:
-    CABINET_URL: {{ "${{ secrets.SGATE_CABINET_URL }}" }}
-    CABINET_TOKEN: {{ "${{ secrets.SGATE_CABINET_TOKEN }}" }}
-  run: |
-    DAST_CONFIRM=1 sgatedast anon -config dast/anon.yaml -cabinet-out dast.json
-    scripts/cabinet-upload.sh dast dast.json</pre>
-<div class="muted">DAST запускается только по стенду, который согласован; кабинет сам адреса не сканирует.</div>
-</div>
-
-<div class="card">
-<h2>5. Проверка</h2>
+<h2>3. Проверка</h2>
 <div class="legend">После первого прогона на <a href="{{url "/projects/"}}{{.Project.ID}}">странице проекта</a> появятся запуск, зависимости и покрытие WSTG. Если запуск не появился — проверьте, что токен не перевыпущен и переменные заданы.</div>
 </div>
 </main>{{template "foot"}}{{end}}

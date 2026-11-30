@@ -1,0 +1,15 @@
+name: sgate
+on: [push, pull_request]
+jobs:
+  security:
+    runs-on: ubuntu-latest
+    env:
+      CABINET_URL: ${{ secrets.SGATE_CABINET_URL }}
+      CABINET_TOKEN: ${{ secrets.SGATE_CABINET_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: SGATE SAST
+        run: sgate -repo . -config analyzers.yaml -format sarif -block high --record runs
+      - name: Upload run
+        if: always()
+        run: sgate upload -kind run -path runs
