@@ -503,35 +503,70 @@ func (s *FileStore) SaveRun(projectID string, r runs.Run) (runs.Run, error) {
 	return r, os.Rename(tmp, path)
 }
 
-// ListRuns собирает запуски перечисленных проектов.
+// ListRuns собирает запуски перечисленных проектов, свежие первыми.
 func (s *FileStore) ListRuns(projectIDs []string, limit int) ([]runs.Run, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
-	var out []runs.Run
-	for _, pid := range projectIDs {
-		if !projectIDRe.MatchString(pid) {
-			continue
-		}
-		entries, err := os.ReadDir(filepath.Join(s.dir, "runs", pid))
-		if err != nil {
-			continue
-		}
-		for _, e := range entries {
-			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-				continue
-			}
-			r, err := s.getRunFile(pid, strings.TrimSuffix(e.Name(), ".json"))
-			if err == nil {
-				out = append(out, r)
-			}
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Meta.Started.After(out[j].Meta.Started) })
+	out := s.runsOfProjects(projectIDs)
 	if len(out) > limit {
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+// ListRunsPerProject возвращает до perProject последних запусков каждого
+// проекта. Глобальный лимит здесь не годится: при многих проектах он
+// обрезал бы историю одних проектов целиком.
+func (s *FileStore) ListRunsPerProject(projectIDs []string, perProject int) ([]runs.Run, error) {
+	if perProject <= 0 {
+		perProject = 3
+	}
+	if perProject > 100 {
+		perProject = 100
+	}
+	var out []runs.Run
+	for _, pid := range projectIDs {
+		one := s.runsOfProject(pid)
+		if len(one) > perProject {
+			one = one[:perProject]
+		}
+		out = append(out, one...)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Meta.Started.After(out[j].Meta.Started) })
+	return out, nil
+}
+
+func (s *FileStore) runsOfProjects(projectIDs []string) []runs.Run {
+	var out []runs.Run
+	for _, pid := range projectIDs {
+		out = append(out, s.runsOfProject(pid)...)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Meta.Started.After(out[j].Meta.Started) })
+	return out
+}
+
+// runsOfProject читает все запуски одного проекта, свежие первыми.
+func (s *FileStore) runsOfProject(pid string) []runs.Run {
+	if !projectIDRe.MatchString(pid) {
+		return nil
+	}
+	entries, err := os.ReadDir(filepath.Join(s.dir, "runs", pid))
+	if err != nil {
+		return nil
+	}
+	var out []runs.Run
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		r, err := s.getRunFile(pid, strings.TrimSuffix(e.Name(), ".json"))
+		if err == nil {
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Meta.Started.After(out[j].Meta.Started) })
+	return out
 }
 
 // GetRun читает запуск проекта.

@@ -373,19 +373,76 @@ func (s *Server) secureRequest(r *http.Request) bool {
 
 // --- страницы ---
 
+// basePerOptions — варианты «сколько последних запусков на проект».
+var basePerOptions = []int{3, 5, 10, 20}
+
+// defaultPerProject — сколько запусков проекта показывать по умолчанию;
+// меняется через SGATE_INDEX_PER.
+func defaultPerProject() int {
+	per := envInt("SGATE_INDEX_PER", 3)
+	if per > 50 {
+		per = 50
+	}
+	return per
+}
+
+// perOptions возвращает варианты выбора, включая настроенный по умолчанию.
+func perOptions(def int) []int {
+	out := append([]int(nil), basePerOptions...)
+	found := false
+	for _, v := range out {
+		if v == def {
+			found = true
+		}
+	}
+	if !found {
+		out = append(out, def)
+	}
+	sort.Ints(out)
+	return out
+}
+
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.requireUser(w, r)
 	if !ok {
 		return
 	}
 	projects := s.store.ProjectsFor(u)
-	ids := make([]string, 0, len(projects))
 	byID := map[string]Project{}
 	for _, p := range projects {
-		ids = append(ids, p.ID)
 		byID[p.ID] = p
 	}
-	list, err := s.store.ListRuns(ids, 50)
+
+	// Фильтр по проекту: чужой id — 404, а не «пустой список»: иначе по
+	// одному запросу можно перебирать существование проектов.
+	selected := strings.TrimSpace(r.URL.Query().Get("project"))
+	visible := projects
+	if selected != "" {
+		p, found := byID[selected]
+		if !found {
+			http.NotFound(w, r)
+			return
+		}
+		visible = []Project{p}
+	}
+
+	def := defaultPerProject()
+	opts := perOptions(def)
+	per := def
+	if v, err := strconv.Atoi(r.URL.Query().Get("per")); err == nil && v > 0 {
+		for _, allowed := range opts {
+			if v == allowed {
+				per = v
+				break
+			}
+		}
+	}
+
+	ids := make([]string, 0, len(visible))
+	for _, p := range visible {
+		ids = append(ids, p.ID)
+	}
+	list, err := s.store.ListRunsPerProject(ids, per)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -395,7 +452,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		sums = append(sums, summarize(run, byID))
 	}
 	var sca []SCAStats
-	for _, p := range projects {
+	for _, p := range visible {
 		if rep, ok := s.store.SCA(p.ID); ok {
 			st := rep.Stats()
 			st.ProjectID, st.Project = p.ID, p.Name
@@ -404,7 +461,9 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, r, "index", map[string]any{
 		"Title": "Запуски SGATE", "User": u, "Runs": sums, "SCA": sca,
-		"IsAdmin": u.Role == "admin",
+		"Projects": projects, "SelectedProject": selected, "Per": per,
+		"PerOptions": opts,
+		"IsAdmin":    u.Role == "admin",
 	})
 }
 
