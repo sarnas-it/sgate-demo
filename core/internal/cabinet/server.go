@@ -148,6 +148,8 @@ func (s *Server) Handler() http.Handler {
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
 	mux.HandleFunc("GET /login", s.handleLoginPage)
+	mux.HandleFunc("GET /reset/{token}", s.handleResetPage)
+	mux.HandleFunc("POST /reset/{token}", s.post(s.handleResetSubmit))
 	mux.HandleFunc("POST /login", s.post(s.handleLogin))
 	mux.HandleFunc("POST /logout", s.post(s.handleLogout))
 
@@ -162,6 +164,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /projects/{id}", s.handleProjectPage)
 	mux.HandleFunc("GET /projects/{id}/checklist.md", s.handleProjectChecklist)
 	mux.HandleFunc("GET /projects/{id}/report.pdf", s.handleProjectReportPDF)
+	mux.HandleFunc("GET /projects/{id}/connect", s.handleProjectConnect)
 	mux.HandleFunc("POST /projects", s.post(s.handleCreateProject))
 	mux.HandleFunc("POST /projects/{id}/rotate", s.post(s.handleRotate))
 
@@ -169,6 +172,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/users", s.post(s.handleCreateUser))
 	mux.HandleFunc("GET /admin/users/{id}", s.handleUserProjects)
 	mux.HandleFunc("POST /admin/users/{id}/projects", s.post(s.handleSetUserProjects))
+	mux.HandleFunc("POST /admin/users/{id}/reset", s.post(s.handleCreateReset))
 	mux.HandleFunc("GET /admin/audit", s.handleAudit)
 
 	mux.HandleFunc("GET /account", s.handleAccount)
@@ -339,12 +343,86 @@ func (s *Server) post(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// handleResetPage — форма нового пароля по одноразовой ссылке.
+func (s *Server) handleResetPage(w http.ResponseWriter, r *http.Request) {
+	token := r.PathValue("token")
+	if !s.store.ResetValid(token) {
+		s.render(w, r, "reset", map[string]any{
+			"Title": "Сброс пароля", "Token": token, "IsAdmin": false,
+			"Error": "Ссылка недействительна или истекла. Попросите администратора выпустить новую.",
+		})
+		return
+	}
+	s.render(w, r, "reset", map[string]any{"Title": "Сброс пароля", "Token": token, "IsAdmin": false})
+}
+
+func (s *Server) handleResetSubmit(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	token := r.PathValue("token")
+	next, confirm := r.FormValue("new"), r.FormValue("confirm")
+	if next != confirm {
+		s.render(w, r, "reset", map[string]any{
+			"Title": "Сброс пароля", "Token": token, "IsAdmin": false,
+			"Error": "Пароль и подтверждение не совпадают.",
+		})
+		return
+	}
+	u, err := s.store.ConsumePasswordReset(token, next)
+	if err != nil {
+		s.render(w, r, "reset", map[string]any{
+			"Title": "Сброс пароля", "Token": token, "IsAdmin": false,
+			"Error": "Ссылка недействительна или истекла. Попросите администратора выпустить новую.",
+		})
+		return
+	}
+	s.audit.Add(AuditEntry{Actor: u.Email, IP: clientIP(r), Action: "password.reset.use", Result: "ok"})
+	http.Redirect(w, r, s.base+"/login?reset=1", http.StatusSeeOther)
+}
+
+// handleCreateReset выпускает одноразовую ссылку сброса (только admin).
+func (s *Server) handleCreateReset(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	var target *User
+	for _, candidate := range s.store.ListUsers() {
+		if candidate.ID == r.PathValue("id") {
+			c := candidate
+			target = &c
+			break
+		}
+	}
+	if target == nil {
+		http.NotFound(w, r)
+		return
+	}
+	token, expires, err := s.store.CreatePasswordReset(target.ID, time.Hour)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.audit.Add(AuditEntry{Actor: u.Email, IP: clientIP(r), Action: "password.reset.create", Target: target.Email, Result: "ok"})
+	s.render(w, r, "user", map[string]any{
+		"Title": "Проекты пользователя", "User": u, "IsAdmin": true,
+		"Target": target, "Projects": s.store.ListProjects(),
+		"ResetLink":    s.base + "/reset/" + token,
+		"ResetExpires": expires.Local().Format("02.01.2006 15:04"),
+	})
+}
+
 func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.currentUser(r); ok {
 		http.Redirect(w, r, s.base+"/", http.StatusSeeOther)
 		return
 	}
-	s.render(w, r, "login", map[string]any{"Title": "Вход", "Error": r.URL.Query().Get("error") != "", "IsAdmin": false})
+	s.render(w, r, "login", map[string]any{
+		"Title": "Вход", "Error": r.URL.Query().Get("error") != "",
+		"Reset": r.URL.Query().Get("reset") == "1", "IsAdmin": false,
+	})
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -887,6 +965,47 @@ func (s *Server) handleProjectPage(w http.ResponseWriter, r *http.Request) {
 		"HasDAST": hasDAST, "DAST": dastRep, "DASTStats": dastRep.Stats(),
 		"WGTCoverage": dast.Checklist(dastRep.Findings, dastRep.Scanners),
 		"Latest":      latest, "LatestFindings": latestFindings, "LatestMore": latestMore,
+	})
+}
+
+// cabinetURL — внешний адрес кабинета для инструкций подключения.
+func (s *Server) cabinetURL(r *http.Request) string {
+	scheme := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))
+	if scheme == "" {
+		if r.TLS != nil {
+			scheme = "https"
+		} else if strings.HasPrefix(r.Host, "127.0.0.1") || strings.HasPrefix(r.Host, "localhost") {
+			scheme = "http"
+		} else {
+			scheme = "https"
+		}
+	}
+	return scheme + "://" + r.Host + s.base
+}
+
+// handleProjectConnect — инструкция «как подключить CI»: переменные,
+// примеры шагов и готовые команды. Токен не показывается: его выдаёт
+// администратор и только один раз при выпуске.
+func (s *Server) handleProjectConnect(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	var project *Project
+	for _, p := range s.store.ProjectsFor(u) {
+		if p.ID == r.PathValue("id") {
+			c := p
+			project = &c
+			break
+		}
+	}
+	if project == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.render(w, r, "connect", map[string]any{
+		"Title": project.Name + " · подключение", "User": u, "IsAdmin": u.Role == "admin",
+		"Project": project, "CabinetURL": s.cabinetURL(r),
 	})
 }
 

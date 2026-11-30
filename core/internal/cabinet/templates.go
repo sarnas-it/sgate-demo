@@ -88,12 +88,14 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <div class="brand">SGATE</div>
 <h1>Вход в кабинет</h1>
 {{if .Error}}<div class="failed">{{if .Message}}{{.Message}}{{else}}Неверный email или пароль.{{end}}</div>{{end}}
+{{if .Reset}}<div class="msg">Пароль изменён. Войдите с новым паролем.</div>{{end}}
 <form method="post" action="{{url "/login"}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <label>Email<input name="email" type="email" required autofocus></label>
 <label>Пароль<input name="password" type="password" required></label>
 <button class="primary" type="submit">Войти</button>
 </form>
+<div class="muted" style="margin-top:12px;font-size:12px">Забыли пароль? Администратор выпустит одноразовую ссылку для сброса.</div>
 </div></main>{{template "foot"}}{{end}}
 
 {{define "index"}}{{template "head" .}}
@@ -310,6 +312,11 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <main>
 <div class="card">
 <h1>Проекты: {{.Target.Email}}</h1>
+{{if .ResetLink}}<div class="token">Ссылка для сброса пароля (одноразовая, до {{.ResetExpires}}):<br><code>{{.ResetLink}}</code></div>{{end}}
+<form method="post" action="{{url "/admin/users/"}}{{.Target.ID}}/reset" style="margin-bottom:12px">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<button type="submit">Выпустить ссылку сброса пароля</button>
+</form>
 <form method="post" action="{{url "/admin/users/"}}{{.Target.ID}}/projects">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <div class="checkboxes">{{range .Projects}}<label><input type="checkbox" name="projects" value="{{.ID}}" {{if hasProject $.Target.Projects .ID}}checked{{end}}>{{.Name}}</label>{{end}}</div>
@@ -353,7 +360,7 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <main>
 <div class="card">
 <h1>{{.Project.Name}}</h1>
-<div class="legend">Репозиторий <code>{{.Project.Repo}}</code> · создан {{date .Project.CreatedAt}} · <a href="{{url "/projects/"}}{{.Project.ID}}/report.pdf">скачать отчёт по проекту (PDF)</a></div>
+<div class="legend">Репозиторий <code>{{.Project.Repo}}</code> · создан {{date .Project.CreatedAt}} · <a href="{{url "/projects/"}}{{.Project.ID}}/report.pdf">скачать отчёт (PDF)</a> · <a href="{{url "/projects/"}}{{.Project.ID}}/connect">как подключить CI</a></div>
 </div>
 
 <div class="card">
@@ -533,6 +540,85 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 {{end}}
 </tbody></table>
 {{else}}<div class="empty">Записей пока нет.</div>{{end}}
+</div>
+</main>{{template "foot"}}{{end}}
+
+{{define "reset"}}{{template "head" .}}
+<main><div class="card login">
+<div class="brand">SGATE</div>
+<h1>Новый пароль</h1>
+{{if .Error}}<div class="failed">{{.Error}}</div>{{end}}
+{{if not .Error}}
+<form method="post" action="{{url "/reset/"}}{{.Token}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>Новый пароль<input name="new" type="password" required minlength="12" autocomplete="new-password" placeholder="мин. 12 символов"></label>
+<label>Повторите<input name="confirm" type="password" required minlength="12" autocomplete="new-password"></label>
+<button class="primary" type="submit">Сохранить пароль</button>
+</form>
+{{end}}
+</div></main>{{template "foot"}}{{end}}
+
+{{define "connect"}}{{template "head" .}}
+<main>
+<div class="card">
+<h1>{{.Project.Name}} · подключение</h1>
+<div class="legend">Репозиторий <code>{{.Project.Repo}}</code>. Как отправлять результаты проверок в кабинет: токен показывается один раз при выпуске — сохраните его в секреты CI.</div>
+{{if .IsAdmin}}
+<form method="post" action="{{url "/projects/"}}{{.Project.ID}}/rotate" style="margin:8px 0">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<button type="submit">Выпустить токен (старый перестанет работать)</button>
+</form>
+{{else}}
+<div class="muted">Токен проекта выдаёт администратор кабинета.</div>
+{{end}}
+</div>
+
+<div class="card">
+<h2>1. Переменные окружения</h2>
+<pre>CABINET_URL={{.CabinetURL}}
+CABINET_TOKEN=&lt;токен проекта&gt;</pre>
+<div class="muted">В GitHub: Settings → Secrets and variables → Actions →
+<code>SGATE_CABINET_URL</code> и <code>SGATE_CABINET_TOKEN</code>.</div>
+</div>
+
+<div class="card">
+<h2>2. SAST: запуск и загрузка</h2>
+<pre>- name: SGATE SAST
+  env:
+    CABINET_URL: ${{ "${{ secrets.SGATE_CABINET_URL }}" }}
+    CABINET_TOKEN: ${{ "${{ secrets.SGATE_CABINET_TOKEN }}" }}
+  run: |
+    sgate -repo . -config analyzers.yaml -format sarif --record runs
+    scripts/cabinet-upload.sh run runs</pre>
+<div class="muted">Запуск появится на странице проекта: находки, ссылки на код, отчёт PDF.</div>
+</div>
+
+<div class="card">
+<h2>3. Зависимости (SCA)</h2>
+<pre>- name: SGATE SCA
+  env:
+    CABINET_URL: ${{ "${{ secrets.SGATE_CABINET_URL }}" }}
+    CABINET_TOKEN: ${{ "${{ secrets.SGATE_CABINET_TOKEN }}" }}
+  run: |
+    deps scan --repo . --json sca.json
+    scripts/cabinet-upload.sh sca sca.json</pre>
+</div>
+
+<div class="card">
+<h2>4. DAST (по согласованному стенду)</h2>
+<pre>- name: SGATE DAST
+  env:
+    CABINET_URL: ${{ "${{ secrets.SGATE_CABINET_URL }}" }}
+    CABINET_TOKEN: ${{ "${{ secrets.SGATE_CABINET_TOKEN }}" }}
+  run: |
+    DAST_CONFIRM=1 sgatedast anon -config dast/anon.yaml -cabinet-out dast.json
+    scripts/cabinet-upload.sh dast dast.json</pre>
+<div class="muted">DAST запускается только по стенду, который согласован; кабинет сам адреса не сканирует.</div>
+</div>
+
+<div class="card">
+<h2>5. Проверка</h2>
+<div class="legend">После первого прогона на <a href="{{url "/projects/"}}{{.Project.ID}}">странице проекта</a> появятся запуск, зависимости и покрытие WSTG. Если запуск не появился — проверьте, что токен не перевыпущен и переменные заданы.</div>
 </div>
 </main>{{template "foot"}}{{end}}
 `

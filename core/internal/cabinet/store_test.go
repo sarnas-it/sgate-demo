@@ -344,3 +344,48 @@ func TestCleanupRetention(t *testing.T) {
 		}
 	}
 }
+
+// Сброс пароля по одноразовому токену: пароль меняется, токен умирает,
+// старый пароль перестаёт работать.
+func TestPasswordResetToken(t *testing.T) {
+	store, err := NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, err := store.BootstrapAdmin("admin@example.com", "admin-pass-12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, expires, err := store.CreatePasswordReset(admin.ID, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token == "" || !expires.After(time.Now()) {
+		t.Fatalf("плохой токен: %q %v", token, expires)
+	}
+	if !store.ResetValid(token) {
+		t.Fatal("токен должен быть действителен")
+	}
+	if _, err := store.ConsumePasswordReset(token, "short"); err == nil {
+		t.Fatal("короткий пароль должен отвергаться")
+	}
+	u, err := store.ConsumePasswordReset(token, "new-admin-pass-12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Email != "admin@example.com" || u.PasswordHash != "" {
+		t.Errorf("вернулся неверный пользователь: %+v", u)
+	}
+	if _, err := store.Authenticate("admin@example.com", "new-admin-pass-12"); err != nil {
+		t.Errorf("новый пароль не работает: %v", err)
+	}
+	if _, err := store.Authenticate("admin@example.com", "admin-pass-12"); err == nil {
+		t.Error("старый пароль всё ещё работает")
+	}
+	if store.ResetValid(token) {
+		t.Error("токен должен быть погашен")
+	}
+	if _, err := store.ConsumePasswordReset(token, "another-pass-12"); err == nil {
+		t.Error("повторное использование токена должно отвергаться")
+	}
+}
