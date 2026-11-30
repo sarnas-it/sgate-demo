@@ -1291,6 +1291,7 @@ func (s *Server) handleProjectConnect(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "connect", map[string]any{
 		"Title": project.Name + " · подключение", "User": u, "IsAdmin": u.Role == "admin",
 		"Project": project, "CabinetURL": s.cabinetURL(r),
+		"Integrations": Integrations(),
 	})
 }
 

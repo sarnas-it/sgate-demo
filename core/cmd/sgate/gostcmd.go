@@ -33,8 +33,10 @@ func runSubcommand(args []string) (int, error) {
 		return cmdRuns(args[1:])
 	case "report":
 		return cmdReport(args[1:])
+	case "upload":
+		return cmdUpload(args[1:])
 	default:
-		return 2, fmt.Errorf("неизвестная команда %q (mark, compare, quality, catalog, runs, report)", args[0])
+		return 2, fmt.Errorf("неизвестная команда %q (mark, compare, quality, catalog, runs, report, upload)", args[0])
 	}
 }
 

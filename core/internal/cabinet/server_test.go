@@ -917,8 +917,9 @@ func TestProjectConnectPage(t *testing.T) {
 		t.Fatalf("страница подключения: код %d", code)
 	}
 	for _, want := range []string{
-		"CABINET_URL=", "SGATE_CABINET_TOKEN", "scripts/cabinet-upload.sh",
-		"SGATE SAST", "зависимости", "DAST", "github.com/acme/a",
+		"CABINET_URL=", "SGATE_CABINET_TOKEN", "sgate upload -kind run",
+		"GitHub Actions", "GitLab CI", "Gitea Actions", "Forgejo Actions",
+		"GitFlic", "GitVerse", "Jenkins", "github.com/acme/a",
 		`${{ secrets.SGATE_CABINET_TOKEN }}`,
 	} {
 		if !strings.Contains(page, want) {
