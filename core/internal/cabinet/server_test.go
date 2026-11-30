@@ -393,6 +393,7 @@ func TestProjectPageWithSCAAndDAST(t *testing.T) {
 		"Уязвимые зависимости", "next", "16.3.8", "GHSA-x",
 		"DAST", "ATHZ: проверено", "роль user получила 200",
 		"запрос и ответ", "GET /api/projects/2", "получено:", "чужой проект", "Content-Type: application/json",
+		"как запустить", "sgatedast authz", "Свежесть по сканерам",
 		"проверить curl:", "curl -sS -i -X GET", `Bearer ${DEMO_TOKEN_ALICE}`,
 		"Стандарты:", "WSTG-ATHZ-04", "V8.2.2", "Покрытие OWASP WSTG", "WSTG-ATHZ-02",
 	} {

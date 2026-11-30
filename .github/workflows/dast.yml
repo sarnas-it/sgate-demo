@@ -70,13 +70,6 @@ jobs:
           name: dast-sarif
           path: dast/out/report.sarif
 
-      - name: Upload DAST to SGATE cabinet
-        if: always() && hashFiles('dast/out/cabinet.json') != ''
-        env:
-          CABINET_URL: ${{ secrets.SGATE_CABINET_URL }}
-          CABINET_TOKEN: ${{ secrets.SGATE_CABINET_TOKEN }}
-        run: bash scripts/cabinet-upload.sh dast dast/out/cabinet.json
-
       - name: Stop stand
         if: always()
         run: docker rm -f sgate-dast-stand || true

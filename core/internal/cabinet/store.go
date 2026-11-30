@@ -715,6 +715,13 @@ func (s *FileStore) SaveDAST(projectID string, raw []byte) (DASTReport, error) {
 	if _, ok := s.repoLocked(projectID); !ok {
 		return DASTReport{}, ErrNotFound
 	}
+	path := filepath.Join(s.dir, "dast", projectID+".json")
+	var prev DASTReport
+	if raw, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(raw, &prev)
+	}
+	// Merge и для первого отчёта: он проставляет свежесть по сканерам.
+	rep = MergeDAST(prev, rep)
 	dir := filepath.Join(s.dir, "dast")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return DASTReport{}, err
@@ -723,7 +730,6 @@ func (s *FileStore) SaveDAST(projectID string, raw []byte) (DASTReport, error) {
 	if err != nil {
 		return DASTReport{}, err
 	}
-	path := filepath.Join(dir, projectID+".json")
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, append(out, '\n'), 0o640); err != nil {
 		return DASTReport{}, err

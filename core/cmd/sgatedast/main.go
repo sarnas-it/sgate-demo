@@ -89,6 +89,7 @@ func runPassive(args []string) {
 	out := fs.String("out", "dast/out/passive.json", "JSON-отчёт")
 	sarifOut := fs.String("sarif-out", "", "SARIF-отчёт")
 	findingsOut := fs.String("findings-out", "", "дописать находки в общий JSONL")
+	cabinetOut := fs.String("cabinet-out", "", "JSON для загрузки в кабинет")
 	block := fs.String("block", "high", "порог блокировки")
 	fs.Parse(args)
 
@@ -119,6 +120,11 @@ func runPassive(args []string) {
 	}
 	if *findingsOut != "" {
 		if err := dast.AppendFindings(*findingsOut, findings); err != nil {
+			fail(err)
+		}
+	}
+	if *cabinetOut != "" {
+		if err := writeCabinet(*cabinetOut, "passive-wstg", findings); err != nil {
 			fail(err)
 		}
 	}
@@ -284,6 +290,7 @@ func runBrute(args []string) {
 	configPath := fs.String("config", "dast/brute.example.yaml", "файл проверки входа")
 	out := fs.String("out", "dast/out/brute.json", "JSON-отчёт")
 	findingsOut := fs.String("findings-out", "", "дописать находки в общий JSONL")
+	cabinetOut := fs.String("cabinet-out", "", "JSON для загрузки в кабинет")
 	block := fs.String("block", "high", "порог блокировки")
 	confirm := fs.Bool("confirm", false, "подтвердить согласованный стенд")
 	fs.Parse(args)
@@ -299,7 +306,7 @@ func runBrute(args []string) {
 		fail(err)
 	}
 	findings = dast.Dedup(findings)
-	writeFindings(findings, *out, *findingsOut, *block)
+	writeFindings(findings, *out, *findingsOut, *cabinetOut, "brute-force", *block)
 }
 
 // runAnon — поиск ручек, которые отвечают без авторизации.
@@ -308,6 +315,7 @@ func runAnon(args []string) {
 	configPath := fs.String("config", "dast/anon.example.yaml", "файл проверки доступа")
 	out := fs.String("out", "dast/out/anon.json", "JSON-отчёт")
 	findingsOut := fs.String("findings-out", "", "дописать находки в общий JSONL")
+	cabinetOut := fs.String("cabinet-out", "", "JSON для загрузки в кабинет")
 	block := fs.String("block", "high", "порог блокировки")
 	confirm := fs.Bool("confirm", false, "подтвердить согласованный стенд")
 	fs.Parse(args)
@@ -323,11 +331,32 @@ func runAnon(args []string) {
 		fail(err)
 	}
 	findings = dast.Dedup(findings)
-	writeFindings(findings, *out, *findingsOut, *block)
+	writeFindings(findings, *out, *findingsOut, *cabinetOut, "anon-access", *block)
+}
+
+// writeCabinet пишет файл в формате кабинета: {"scanners":[...],"findings":[...]}.
+// Один файл — один сканер: кабинет обновляет результаты только этого
+// сканера и не затирает остальные.
+func writeCabinet(path, scanner string, findings []sarif.Finding) error {
+	if findings == nil {
+		findings = []sarif.Finding{}
+	}
+	payload := struct {
+		Scanners []string        `json:"scanners"`
+		Findings []sarif.Finding `json:"findings"`
+	}{Scanners: []string{scanner}, Findings: findings}
+	b, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(b, '\n'), 0o644)
 }
 
 // writeFindings печатает находки, пишет JSON и общий JSONL.
-func writeFindings(findings []sarif.Finding, out, findingsOut, block string) {
+func writeFindings(findings []sarif.Finding, out, findingsOut, cabinetOut, scanner, block string) {
 	for _, f := range findings {
 		mark := "warn "
 		if policy.Rank(f.Severity) >= policy.Rank(block) {
@@ -344,6 +373,11 @@ func writeFindings(findings []sarif.Finding, out, findingsOut, block string) {
 	}
 	if findingsOut != "" {
 		if err := dast.AppendFindings(findingsOut, findings); err != nil {
+			fail(err)
+		}
+	}
+	if cabinetOut != "" {
+		if err := writeCabinet(cabinetOut, scanner, findings); err != nil {
 			fail(err)
 		}
 	}
@@ -531,6 +565,7 @@ func runAuthz(args []string) {
 	out := fs.String("out", "dast/out/authz.json", "JSON-отчёт")
 	sarifOut := fs.String("sarif-out", "", "SARIF-отчёт")
 	findingsOut := fs.String("findings-out", "", "дописать находки в общий JSONL")
+	cabinetOut := fs.String("cabinet-out", "", "JSON для загрузки в кабинет")
 	block := fs.String("block", "high", "порог блокировки")
 	fs.Parse(args)
 	if *matrixPath == "" {
@@ -564,6 +599,11 @@ func runAuthz(args []string) {
 	}
 	if *findingsOut != "" {
 		if err := dast.AppendFindings(*findingsOut, findings); err != nil {
+			fail(err)
+		}
+	}
+	if *cabinetOut != "" {
+		if err := writeCabinet(*cabinetOut, "authz", findings); err != nil {
 			fail(err)
 		}
 	}
