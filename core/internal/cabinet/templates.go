@@ -516,6 +516,23 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <button class="primary" type="submit">Изменить пароль</button>
 </form>
 <div class="legend">После смены остальные сеансы этого пользователя завершаются.</div>
+
+<h2>Двухфакторная аутентификация</h2>
+{{if .TOTPEnabled}}
+<div class="msg">2FA включена: при входе нужен код из приложения.</div>
+<form method="post" action="{{url "/account/2fa/disable"}}" class="stack">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>Пароль<input name="password" type="password" required autocomplete="current-password"></label>
+<label>Или recovery-код<input name="code" required autocomplete="one-time-code" placeholder="6 цифр или код восстановления"></label>
+<button type="submit">Выключить 2FA</button>
+</form>
+{{else}}
+<form method="post" action="{{url "/account/2fa/start"}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<button class="primary" type="submit">Включить 2FA</button>
+</form>
+<div class="legend">Нужно приложение-аутентификатор: Google Authenticator, Aegis, 1Password, Bitwarden.</div>
+{{end}}
 </div>
 </main>{{template "foot"}}{{end}}
 
@@ -619,6 +636,50 @@ CABINET_TOKEN=&lt;токен проекта&gt;</pre>
 <div class="card">
 <h2>5. Проверка</h2>
 <div class="legend">После первого прогона на <a href="{{url "/projects/"}}{{.Project.ID}}">странице проекта</a> появятся запуск, зависимости и покрытие WSTG. Если запуск не появился — проверьте, что токен не перевыпущен и переменные заданы.</div>
+</div>
+</main>{{template "foot"}}{{end}}
+
+{{define "login2fa"}}{{template "head" .}}
+<main><div class="card login">
+<div class="brand">SGATE</div>
+<h1>Второй фактор</h1>
+<div class="legend">Введите 6-значный код из приложения или recovery-код.</div>
+{{if .Error}}<div class="failed">{{.Error}}</div>{{end}}
+<form method="post" action="{{url "/login/2fa"}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>Код<input name="code" required autofocus autocomplete="one-time-code" inputmode="numeric"></label>
+<button class="primary" type="submit">Подтвердить</button>
+</form>
+</div></main>{{template "foot"}}{{end}}
+
+{{define "2fa_setup"}}{{template "head" .}}
+<main>
+<div class="card">
+<h1>Включение 2FA</h1>
+{{if .Error}}<div class="failed">{{.Error}}</div>{{end}}
+<div class="legend">1. Добавьте ключ в приложение-аутентификатор. 2. Введите код, который оно покажет.</div>
+<h2>Ключ</h2>
+<pre>{{.Secret}}</pre>
+<h2>Ссылка для приложения</h2>
+<pre>{{.URI}}</pre>
+<form method="post" action="{{url "/account/2fa/enable"}}" class="stack">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>Код из приложения<input name="code" required autocomplete="one-time-code" inputmode="numeric" placeholder="6 цифр"></label>
+<button class="primary" type="submit">Включить</button>
+</form>
+<div class="legend">Пока код не подтверждён, 2FA не включена — можно уйти и вернуться.</div>
+</div>
+</main>{{template "foot"}}{{end}}
+
+{{define "2fa_recovery"}}{{template "head" .}}
+<main>
+<div class="card">
+<h1>2FA включена</h1>
+<div class="msg">Сохраните recovery-коды: каждый работает один раз. Больше они не покажутся.</div>
+<pre>{{range .Codes}}{{.}}
+{{end}}</pre>
+<div class="legend">Если потеряете телефон — входите recovery-кодом и выключайте 2FA в аккаунте.</div>
+<p><a href="{{url "/account"}}">вернуться в аккаунт</a></p>
 </div>
 </main>{{template "foot"}}{{end}}
 `

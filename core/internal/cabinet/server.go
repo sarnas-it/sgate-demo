@@ -24,7 +24,17 @@ import (
 	"code.sarnas.ru/sgate/internal/sarif"
 )
 
-const sessionCookie = "sgate_session"
+const (
+	sessionCookie = "sgate_session"
+	twoFACookie   = "sgate_2fa"
+)
+
+// pending2FA — пароль проверен, но второй фактор ещё нет. Живёт 5 минут.
+type pending2FA struct {
+	UserID   string
+	Expires  time.Time
+	Attempts int
+}
 
 // Server — HTTP-слой кабинета.
 type Server struct {
@@ -39,6 +49,9 @@ type Server struct {
 	quotaMu     sync.Mutex
 	quotaDay    string
 	quota       map[string]int
+
+	twoFAMu sync.Mutex
+	twoFA   map[string]pending2FA
 }
 
 func normalizeBase(base string) string {
@@ -99,6 +112,7 @@ func NewServer(store *FileStore, base string) (*Server, error) {
 		metrics:     newMetrics(),
 		ingestDaily: envInt("SGATE_INGEST_DAILY", 200),
 		quota:       map[string]int{},
+		twoFA:       map[string]pending2FA{},
 	}, nil
 }
 
@@ -148,6 +162,8 @@ func (s *Server) Handler() http.Handler {
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
 	mux.HandleFunc("GET /login", s.handleLoginPage)
+	mux.HandleFunc("GET /login/2fa", s.handle2FAPage)
+	mux.HandleFunc("POST /login/2fa", s.post(s.handle2FASubmit))
 	mux.HandleFunc("GET /reset/{token}", s.handleResetPage)
 	mux.HandleFunc("POST /reset/{token}", s.post(s.handleResetSubmit))
 	mux.HandleFunc("POST /login", s.post(s.handleLogin))
@@ -177,6 +193,9 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /account", s.handleAccount)
 	mux.HandleFunc("POST /account/password", s.post(s.handleChangePassword))
+	mux.HandleFunc("POST /account/2fa/start", s.post(s.handle2FAStart))
+	mux.HandleFunc("POST /account/2fa/enable", s.post(s.handle2FAEnable))
+	mux.HandleFunc("POST /account/2fa/disable", s.post(s.handle2FADisable))
 
 	mux.HandleFunc("POST /api/v1/runs", s.handleIngest)
 	mux.HandleFunc("POST /api/v1/sca", s.handleSCAIngest)
@@ -414,6 +433,135 @@ func (s *Server) handleCreateReset(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// newPending2FA создаёт короткую сессию ожидания второго фактора.
+func (s *Server) newPending2FA(userID string) string {
+	token := randomToken(24)
+	s.twoFAMu.Lock()
+	defer s.twoFAMu.Unlock()
+	// Чистим просроченные заодно: их немного.
+	now := time.Now()
+	for k, p := range s.twoFA {
+		if now.After(p.Expires) {
+			delete(s.twoFA, k)
+		}
+	}
+	s.twoFA[token] = pending2FA{UserID: userID, Expires: now.Add(5 * time.Minute)}
+	return token
+}
+
+func (s *Server) takePending2FA(token string) (pending2FA, bool) {
+	s.twoFAMu.Lock()
+	defer s.twoFAMu.Unlock()
+	p, ok := s.twoFA[token]
+	if !ok || time.Now().After(p.Expires) {
+		delete(s.twoFA, token)
+		return pending2FA{}, false
+	}
+	return p, true
+}
+
+func (s *Server) failPending2FA(token string) int {
+	s.twoFAMu.Lock()
+	defer s.twoFAMu.Unlock()
+	p, ok := s.twoFA[token]
+	if !ok {
+		return 0
+	}
+	p.Attempts++
+	if p.Attempts >= 5 {
+		delete(s.twoFA, token)
+	} else {
+		s.twoFA[token] = p
+	}
+	return p.Attempts
+}
+
+func (s *Server) clearPending2FA(token string) {
+	s.twoFAMu.Lock()
+	defer s.twoFAMu.Unlock()
+	delete(s.twoFA, token)
+}
+
+func (s *Server) setTwoFACookie(w http.ResponseWriter, r *http.Request, value string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{
+		Name: twoFACookie, Value: value, Path: s.cookiePath(), MaxAge: maxAge,
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secureRequest(r),
+	})
+}
+
+// handle2FAPage показывает форму кода после проверки пароля.
+func (s *Server) handle2FAPage(w http.ResponseWriter, r *http.Request) {
+	c, err := r.Cookie(twoFACookie)
+	if err != nil {
+		http.Redirect(w, r, s.base+"/login", http.StatusSeeOther)
+		return
+	}
+	if _, ok := s.takePending2FA(c.Value); !ok {
+		s.setTwoFACookie(w, r, "", -1)
+		http.Redirect(w, r, s.base+"/login", http.StatusSeeOther)
+		return
+	}
+	s.render(w, r, "login2fa", map[string]any{"Title": "Второй фактор", "IsAdmin": false})
+}
+
+func (s *Server) handle2FASubmit(w http.ResponseWriter, r *http.Request) {
+	c, err := r.Cookie(twoFACookie)
+	if err != nil {
+		http.Redirect(w, r, s.base+"/login", http.StatusSeeOther)
+		return
+	}
+	pending, ok := s.takePending2FA(c.Value)
+	if !ok {
+		s.setTwoFACookie(w, r, "", -1)
+		http.Redirect(w, r, s.base+"/login", http.StatusSeeOther)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	u, ok := s.store.UserByID(pending.UserID)
+	if !ok {
+		s.clearPending2FA(c.Value)
+		s.setTwoFACookie(w, r, "", -1)
+		http.Redirect(w, r, s.base+"/login", http.StatusSeeOther)
+		return
+	}
+	good, err := s.store.CheckTOTP(u.ID, r.FormValue("code"))
+	if err != nil || !good {
+		n := s.failPending2FA(c.Value)
+		// Ошибки второго фактора считаются в общий лимит входа: иначе
+		// пароль можно перебирать коды бесконечно, перелогиниваясь.
+		s.guard.Fail(clientIP(r), u.Email)
+		s.audit.Add(AuditEntry{Actor: u.Email, IP: clientIP(r), Action: "login.2fa.failed", Result: "401"})
+		if n >= 5 {
+			s.setTwoFACookie(w, r, "", -1)
+			http.Redirect(w, r, s.base+"/login?error=1", http.StatusSeeOther)
+			return
+		}
+		s.render(w, r, "login2fa", map[string]any{
+			"Title": "Второй фактор", "IsAdmin": false,
+			"Error": "Неверный код. Осталось попыток: " + strconv.Itoa(5-n) + ".",
+		})
+		return
+	}
+	token, err := s.store.CreateSession(u.ID)
+	if err != nil {
+		http.Error(w, "session", http.StatusInternalServerError)
+		return
+	}
+	s.clearPending2FA(c.Value)
+	s.guard.Reset(clientIP(r), u.Email)
+	s.setTwoFACookie(w, r, "", -1)
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookie, Value: token, Path: s.cookiePath(),
+		MaxAge: int((12 * time.Hour).Seconds()), HttpOnly: true,
+		SameSite: http.SameSiteLaxMode, Secure: s.secureRequest(r),
+	})
+	s.audit.Add(AuditEntry{Actor: u.Email, IP: clientIP(r), Action: "login.success", Result: "2fa"})
+	http.Redirect(w, r, s.base+"/", http.StatusSeeOther)
+}
+
 func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.currentUser(r); ok {
 		http.Redirect(w, r, s.base+"/", http.StatusSeeOther)
@@ -454,6 +602,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.guard.Reset(ip, email)
+	if u.TOTPEnabled {
+		pending := s.newPending2FA(u.ID)
+		s.setTwoFACookie(w, r, pending, 300)
+		s.audit.Add(AuditEntry{Actor: u.Email, IP: ip, Action: "login.2fa.required", Result: "302"})
+		http.Redirect(w, r, s.base+"/login/2fa", http.StatusSeeOther)
+		return
+	}
 	token, err := s.store.CreateSession(u.ID)
 	if err != nil {
 		http.Error(w, "session", http.StatusInternalServerError)
@@ -1093,6 +1248,7 @@ func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, u User, m
 	s.render(w, r, "account", map[string]any{
 		"Title": "Аккаунт", "User": u, "IsAdmin": u.Role == "admin",
 		"Message": message, "Error": errText, "MinLen": MinPasswordLen,
+		"TOTPEnabled": u.TOTPEnabled,
 	})
 }
 
@@ -1127,6 +1283,72 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit.Add(AuditEntry{Actor: u.Email, IP: clientIP(r), Action: "password.change", Result: "ok"})
 	s.renderAccount(w, r, u, "Пароль изменён. Остальные сеансы завершены.", "")
+}
+
+// handle2FAStart готовит секрет и показывает otpauth-ссылку.
+func (s *Server) handle2FAStart(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	secret := GenerateTOTPSecret()
+	if err := s.store.StartTOTP(u.ID, secret); err != nil {
+		s.renderAccount(w, r, u, "", "2FA уже включена.")
+		return
+	}
+	s.render(w, r, "2fa_setup", map[string]any{
+		"Title": "Включение 2FA", "User": u, "IsAdmin": u.Role == "admin",
+		"Secret": secret,
+		"URI":    otpauthURL("SGATE", u.Email, secret),
+	})
+}
+
+func (s *Server) handle2FAEnable(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	codes, err := s.store.EnableTOTP(u.ID, r.FormValue("code"))
+	if err != nil {
+		current, _ := s.store.UserByID(u.ID)
+		msg := "Неверный код. Проверьте время на телефоне и попробуйте снова."
+		if errors.Is(err, ErrInvalid) {
+			msg = err.Error()
+		}
+		s.render(w, r, "2fa_setup", map[string]any{
+			"Title": "Включение 2FA", "User": u, "IsAdmin": u.Role == "admin",
+			"Secret": current.TOTPSecret,
+			"URI":    otpauthURL("SGATE", u.Email, current.TOTPSecret),
+			"Error":  msg,
+		})
+		return
+	}
+	s.audit.Add(AuditEntry{Actor: u.Email, IP: clientIP(r), Action: "2fa.enable", Result: "ok"})
+	s.render(w, r, "2fa_recovery", map[string]any{
+		"Title": "2FA включена", "User": u, "IsAdmin": u.Role == "admin", "Codes": codes,
+	})
+}
+
+func (s *Server) handle2FADisable(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	if err := s.store.DisableTOTP(u.ID, r.FormValue("password"), r.FormValue("code")); err != nil {
+		s.audit.Add(AuditEntry{Actor: u.Email, IP: clientIP(r), Action: "2fa.disable", Result: "401"})
+		s.renderAccount(w, r, u, "", "2FA не выключена: неверный пароль или код.")
+		return
+	}
+	s.audit.Add(AuditEntry{Actor: u.Email, IP: clientIP(r), Action: "2fa.disable", Result: "ok"})
+	s.renderAccount(w, r, u, "2FA выключена.", "")
 }
 
 // handleAudit — журнал действий для администратора.
