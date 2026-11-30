@@ -1,6 +1,10 @@
 package cabinet
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -265,5 +269,78 @@ func TestSaveDASTMergesByScanner(t *testing.T) {
 	}
 	if !containsString(got.Scanners, "passive-wstg") || !containsString(got.Scanners, "authz") {
 		t.Errorf("список сканеров потерян: %+v", got.Scanners)
+	}
+}
+
+// state.json без версии мигрируется на месте; версия из будущего — отказ,
+// чтобы старая сборка не съела новые поля.
+func TestStateVersion(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "state.json"),
+		[]byte(`{"users":[],"projects":[],"sessions":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewFileStore(dir); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"version": 1`) {
+		t.Errorf("версия не проставлена:\n%s", raw)
+	}
+
+	future := t.TempDir()
+	if err := os.WriteFile(filepath.Join(future, "state.json"),
+		[]byte(`{"version":99,"users":[],"projects":[],"sessions":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewFileStore(future); err == nil || !strings.Contains(err.Error(), "новее") {
+		t.Fatalf("state.json из будущего должен отвергаться, получено: %v", err)
+	}
+}
+
+// Ретенция удаляет и старое по возрасту, и лишнее сверх лимита на проект.
+func TestCleanupRetention(t *testing.T) {
+	store, err := NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _, err := store.CreateProject("A", "github.com/acme/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	// три старых (40–42 дня) и три свежих (1–3 дня)
+	for i := 0; i < 3; i++ {
+		r := sampleRun(fmt.Sprintf("old%d", i))
+		r.Meta.Started = now.Add(-time.Duration(40+i) * 24 * time.Hour)
+		if _, err := store.SaveRun(p.ID, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 3; i++ {
+		r := sampleRun(fmt.Sprintf("new%d", i))
+		r.Meta.Started = now.Add(-time.Duration(i+1) * 24 * time.Hour)
+		if _, err := store.SaveRun(p.ID, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removed, err := store.CleanupRetention(30*24*time.Hour, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed != 4 {
+		t.Errorf("удалено %d, ожидалось 4", removed)
+	}
+	left, _ := store.ListRuns([]string{p.ID}, 50)
+	if len(left) != 2 {
+		t.Fatalf("осталось %d запусков, ожидалось 2", len(left))
+	}
+	for _, r := range left {
+		if strings.HasPrefix(r.Meta.ID, "old") {
+			t.Errorf("старый запуск не удалён: %s", r.Meta.ID)
+		}
 	}
 }

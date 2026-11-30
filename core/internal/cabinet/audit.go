@@ -26,6 +26,10 @@ type auditLog struct {
 	path string
 }
 
+// auditMaxBytes — после этого размера журнал уезжает в audit.log.1.
+// Переменная, а не константа: тест проверяет ротацию на маленьком файле.
+var auditMaxBytes int64 = 10 << 20
+
 func newAuditLog(dir string) *auditLog {
 	return &auditLog{path: filepath.Join(dir, "audit.log")}
 }
@@ -45,6 +49,12 @@ func (a *auditLog) Add(e AuditEntry) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if info, err := os.Stat(a.path); err == nil && info.Size() >= auditMaxBytes {
+		// Один старый файл: журнал нужен для разбора, архив за неделю —
+		// в бэкапе. Ротация без внешнего logrotate.
+		_ = os.Remove(a.path + ".1")
+		_ = os.Rename(a.path, a.path+".1")
+	}
 	f, err := os.OpenFile(a.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o640)
 	if err != nil {
 		return

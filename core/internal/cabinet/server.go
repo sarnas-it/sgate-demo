@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"code.sarnas.ru/sgate/internal/dast"
@@ -32,6 +33,11 @@ type Server struct {
 	guard   *loginGuard
 	audit   *auditLog
 	metrics *metrics
+
+	ingestDaily int
+	quotaMu     sync.Mutex
+	quotaDay    string
+	quota       map[string]int
 }
 
 func normalizeBase(base string) string {
@@ -87,9 +93,11 @@ func NewServer(store *FileStore, base string) (*Server, error) {
 	}
 	return &Server{
 		store: store, tmpl: t, base: base,
-		guard:   newLoginGuard(envInt("SGATE_LOGIN_MAX", 10), envDuration("SGATE_LOGIN_WINDOW", 15*time.Minute)),
-		audit:   newAuditLog(store.Dir()),
-		metrics: newMetrics(),
+		guard:       newLoginGuard(envInt("SGATE_LOGIN_MAX", 10), envDuration("SGATE_LOGIN_WINDOW", 15*time.Minute)),
+		audit:       newAuditLog(store.Dir()),
+		metrics:     newMetrics(),
+		ingestDaily: envInt("SGATE_INGEST_DAILY", 200),
+		quota:       map[string]int{},
 	}, nil
 }
 
@@ -204,6 +212,58 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (User, boo
 		return User{}, false
 	}
 	return u, true
+}
+
+// takeIngest проверяет суточную квоту запусков на проект. Один токен не
+// должен забивать диск: 200 запусков в сутки — уже аномалия для CI.
+func (s *Server) takeIngest(projectID string) bool {
+	if s.ingestDaily <= 0 {
+		return true
+	}
+	day := time.Now().UTC().Format("2006-01-02")
+	s.quotaMu.Lock()
+	defer s.quotaMu.Unlock()
+	if s.quotaDay != day {
+		s.quotaDay = day
+		s.quota = map[string]int{}
+	}
+	if s.quota[projectID] >= s.ingestDaily {
+		return false
+	}
+	s.quota[projectID]++
+	return true
+}
+
+// RetentionOnce применяет политику хранения и пишет запись в журнал.
+func (s *Server) RetentionOnce(maxAge time.Duration, maxPerProject int) {
+	removed, err := s.store.CleanupRetention(maxAge, maxPerProject)
+	if err != nil {
+		slog.Error("retention", "err", err)
+		return
+	}
+	if removed == 0 {
+		return
+	}
+	s.audit.Add(AuditEntry{Actor: "system", Action: "retention.cleanup",
+		Result: fmt.Sprintf("removed=%d", removed)})
+	slog.Info("retention", "removed", removed,
+		"max_age", maxAge.String(), "max_per_project", maxPerProject)
+}
+
+// RetentionLoop чистит запуски сразу и затем раз в сутки.
+func (s *Server) RetentionLoop(maxAge time.Duration, maxPerProject int, interval time.Duration) {
+	if maxAge <= 0 && maxPerProject <= 0 {
+		return
+	}
+	if interval <= 0 {
+		interval = 24 * time.Hour
+	}
+	s.RetentionOnce(maxAge, maxPerProject)
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for range t.C {
+		s.RetentionOnce(maxAge, maxPerProject)
+	}
 }
 
 // handleMetrics отдаёт метрики Prometheus. Доступ — Bearer
@@ -645,6 +705,11 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 	project, ok := s.projectFromToken(r)
 	if !ok {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if !s.takeIngest(project.ID) {
+		s.audit.Add(AuditEntry{Actor: project.ID, IP: clientIP(r), Action: "ingest.quota", Result: "429"})
+		http.Error(w, "суточная квота запусков проекта исчерпана", http.StatusTooManyRequests)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
