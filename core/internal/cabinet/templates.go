@@ -728,6 +728,10 @@ recovery-кодов, тексты обращений.</p>
 <p>Доступ, исправление, удаление, ограничение обработки, отзыв согласия,
 жалоба в Роскомнадзор. Ответ на обращение — 10 рабочих дней.</p>
 
+<p>Полные документы: <a href="/legal/offer">оферта</a>,
+<a href="/legal/privacy">политика обработки данных</a>,
+<a href="/legal/sla">SLA</a>.</p>
+
 <form method="post" action="{{url "/consent"}}" class="stack" style="margin-top:16px">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <label class="checkboxes" style="flex-direction:row;align-items:center">
