@@ -517,6 +517,13 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 </form>
 <div class="legend">После смены остальные сеансы этого пользователя завершаются.</div>
 
+<h2>Согласие на обработку персональных данных</h2>
+{{if .User.ConsentVersion}}
+<div class="muted">Принято {{date .User.ConsentAt}} · версия {{.User.ConsentVersion}}</div>
+{{else}}
+<div class="failed">Не принято — доступ к кабинету закрыт до согласия.</div>
+{{end}}
+
 <h2>Двухфакторная аутентификация</h2>
 {{if .TOTPEnabled}}
 <div class="msg">2FA включена: при входе нужен код из приложения.</div>
@@ -682,4 +689,57 @@ CABINET_TOKEN=&lt;токен проекта&gt;</pre>
 <p><a href="{{url "/account"}}">вернуться в аккаунт</a></p>
 </div>
 </main>{{template "foot"}}{{end}}
+
+{{define "consent"}}{{template "head" .}}
+<main><div class="card">
+<h1>Согласие на обработку персональных данных</h1>
+<div class="legend">Версия документа: {{.Version}}. Отдельное согласие — требование 152-ФЗ (с 01.09.2025, 156-ФЗ).</div>
+{{if .Error}}<div class="failed">{{.Error}}</div>{{end}}
+
+<h2>Кто обрабатывает</h2>
+<p>Оператор сервиса SGATE (реквизиты — в публичной оферте). Контакт по вопросам
+ПДн: <a href="mailto:privacy@sarnas.ru">privacy@sarnas.ru</a>.</p>
+
+<h2>Зачем</h2>
+<ul>
+<li>регистрация и доступ к кабинету, аутентификация и двухфакторная защита;</li>
+<li>поддержка и рассмотрение обращений;</li>
+<li>безопасность сервиса и разбор инцидентов;</li>
+<li>исполнение договора.</li>
+</ul>
+
+<h2>Какие данные</h2>
+<p>Email, имя (если указано), организация и должность, телефон, IP-адрес,
+сведения о сессиях и действиях в кабинете, хеш пароля, секрет TOTP и хеши
+recovery-кодов, тексты обращений.</p>
+
+<h2>Что делаем с данными</h2>
+<p>Сбор, запись, хранение, уточнение, использование, передача субобработчикам
+(хостинг, мониторинг), блокирование и удаление. Трансграничная передача не
+осуществляется, базы данных — в РФ.</p>
+
+<h2>Срок и отзыв</h2>
+<p>До достижения целей, но не дольше срока договора и 30 дней после него;
+журналы — 12 месяцев. Согласие можно отозвать письмом на
+<a href="mailto:privacy@sarnas.ru">privacy@sarnas.ru</a> — обработка
+прекратится, доступ к аккаунту будет закрыт.</p>
+
+<h2>Права</h2>
+<p>Доступ, исправление, удаление, ограничение обработки, отзыв согласия,
+жалоба в Роскомнадзор. Ответ на обращение — 10 рабочих дней.</p>
+
+<p>Полные документы: <a href="/legal/offer">оферта</a>,
+<a href="/legal/privacy">политика обработки данных</a>,
+<a href="/legal/sla">SLA</a>.</p>
+
+<form method="post" action="{{url "/consent"}}" class="stack" style="margin-top:16px">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label class="checkboxes" style="flex-direction:row;align-items:center">
+<input type="checkbox" name="agree" required style="min-width:0">
+<span>Я ознакомлен(а) с условиями и даю согласие на обработку персональных данных.</span>
+</label>
+<button class="primary" type="submit">Принять и продолжить</button>
+</form>
+<div class="legend">Фиксируются версия документа, дата, время и IP — чтобы согласие можно было подтвердить.</div>
+</div></main>{{template "foot"}}{{end}}
 `
