@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"strconv"
 	"time"
 
 	"code.sarnas.ru/sgate/internal/cabinet"
@@ -20,14 +19,6 @@ import (
 
 func env(key, def string) string {
 	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
-}
-
-// envNum читает неотрицательное целое из окружения.
-func envNum(name string, def int) int {
-	if v, err := strconv.Atoi(os.Getenv(name)); err == nil && v >= 0 {
 		return v
 	}
 	return def
@@ -63,11 +54,8 @@ func main() {
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
-	// Политика хранения: старые запуски удаляются, чтобы данные не росли
-	// бесконечно. Ноль отключает правило.
-	retDays := envNum("SGATE_RETENTION_DAYS", 180)
-	retRuns := envNum("SGATE_RETENTION_RUNS", 100)
-	go srv.RetentionLoop(time.Duration(retDays)*24*time.Hour, retRuns, 24*time.Hour)
+	// Политика хранения — по тарифу каждого проекта (plans.go).
+	go srv.RetentionLoop(24 * time.Hour)
 
 	log.Printf("cabinet: слушаю %s, данные %s", *addr, *data)
 	if err := httpSrv.ListenAndServe(); err != nil {

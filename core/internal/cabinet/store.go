@@ -42,6 +42,23 @@ type Project struct {
 	Repo      string    `json:"repo"`
 	TokenHash string    `json:"token_hash"`
 	CreatedAt time.Time `json:"created_at"`
+
+	// Тариф и оплата: Plan — код из plans.go, PaidUntil — до какого числа
+	// оплачен доступ. Пустой Plan = DefaultPlan.
+	Plan      string    `json:"plan,omitempty"`
+	PaidUntil time.Time `json:"paid_until,omitempty"`
+}
+
+// Payment — запись в журнале платежей (учёт, не интеграция с эквайрингом).
+type Payment struct {
+	ID        string    `json:"id"`
+	ProjectID string    `json:"project_id"`
+	Amount    int64     `json:"amount"` // рубли
+	Months    int       `json:"months"`
+	Method    string    `json:"method,omitempty"`
+	Comment   string    `json:"comment,omitempty"`
+	Actor     string    `json:"actor"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // User — пользователь кабинета: admin видит всё, viewer — только проекты
@@ -59,6 +76,9 @@ type User struct {
 	TOTPSecret     string   `json:"totp_secret,omitempty"`
 	TOTPEnabled    bool     `json:"totp_enabled,omitempty"`
 	RecoveryHashes []string `json:"recovery_hashes,omitempty"`
+
+	// Disabled — доступ закрыт: вход запрещён, сессии удалены.
+	Disabled bool `json:"disabled,omitempty"`
 
 	// Согласие на обработку ПДн: версия документа, когда и с какого IP
 	// принято. Новая версия документа требует согласия заново.
@@ -82,6 +102,8 @@ type state struct {
 	Sessions map[string]Session `json:"sessions"`
 	// Resets — одноразовые токены сброса пароля (в файле только хеши).
 	Resets map[string]Reset `json:"resets,omitempty"`
+	// Payments — журнал платежей: кто, когда, сколько, за сколько месяцев.
+	Payments []Payment `json:"payments,omitempty"`
 }
 
 // Reset — токен сброса пароля: кто и до какого времени.
@@ -217,6 +239,9 @@ func (s *FileStore) Authenticate(email, password string) (User, error) {
 	for _, u := range s.st.Users {
 		if u.Email != email {
 			continue
+		}
+		if u.Disabled {
+			return User{}, ErrUnauthorized
 		}
 		if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) != nil {
 			return User{}, ErrUnauthorized
@@ -799,58 +824,58 @@ func (s *FileStore) DAST(projectID string) (DASTReport, bool) {
 // maxPerProject свежих на проект. Нулевые значения отключают правило.
 // Возвращает число удалённых запусков.
 func (s *FileStore) CleanupRetention(maxAge time.Duration, maxPerProject int) (int, error) {
-	if s.dir == "" {
+	removed := 0
+	for _, p := range s.ListProjects() {
+		n, _ := s.CleanupProjectRetention(p.ID, maxAge, maxPerProject)
+		removed += n
+	}
+	return removed, nil
+}
+
+// CleanupProjectRetention удаляет старые и лишние запуски одного проекта.
+func (s *FileStore) CleanupProjectRetention(projectID string, maxAge time.Duration, maxPerProject int) (int, error) {
+	if s.dir == "" || !projectIDRe.MatchString(projectID) {
 		return 0, nil
 	}
 	cutoff := time.Time{}
 	if maxAge > 0 {
 		cutoff = time.Now().UTC().Add(-maxAge)
 	}
-	projects, err := os.ReadDir(filepath.Join(s.dir, "runs"))
+	dir := filepath.Join(s.dir, "runs", projectID)
+	files, err := os.ReadDir(dir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return 0, nil
 		}
 		return 0, err
 	}
-	removed := 0
-	for _, p := range projects {
-		if !p.IsDir() || !projectIDRe.MatchString(p.Name()) {
+	type item struct {
+		name  string
+		start time.Time
+	}
+	items := make([]item, 0, len(files))
+	for _, f := range files {
+		if f.IsDir() || !strings.HasSuffix(f.Name(), ".json") {
 			continue
 		}
-		pid := p.Name()
-		files, err := os.ReadDir(filepath.Join(s.dir, "runs", pid))
+		r, err := s.getRunFile(projectID, strings.TrimSuffix(f.Name(), ".json"))
 		if err != nil {
+			// Битый файл не трогаем: это повод разобраться, а не молча
+			// удалить данные.
 			continue
 		}
-		type item struct {
-			name  string
-			start time.Time
+		items = append(items, item{name: f.Name(), start: r.Meta.Started})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].start.After(items[j].start) })
+	removed := 0
+	for i, it := range items {
+		old := !cutoff.IsZero() && it.start.Before(cutoff)
+		excess := maxPerProject > 0 && i >= maxPerProject
+		if !old && !excess {
+			continue
 		}
-		items := make([]item, 0, len(files))
-		for _, f := range files {
-			if f.IsDir() || !strings.HasSuffix(f.Name(), ".json") {
-				continue
-			}
-			id := strings.TrimSuffix(f.Name(), ".json")
-			r, err := s.getRunFile(pid, id)
-			if err != nil {
-				// Битый файл не трогаем: это повод разобраться, а не молча
-				// удалить данные.
-				continue
-			}
-			items = append(items, item{name: f.Name(), start: r.Meta.Started})
-		}
-		sort.Slice(items, func(i, j int) bool { return items[i].start.After(items[j].start) })
-		for i, it := range items {
-			old := !cutoff.IsZero() && it.start.Before(cutoff)
-			excess := maxPerProject > 0 && i >= maxPerProject
-			if !old && !excess {
-				continue
-			}
-			if err := os.Remove(filepath.Join(s.dir, "runs", pid, it.name)); err == nil {
-				removed++
-			}
+		if err := os.Remove(filepath.Join(dir, it.name)); err == nil {
+			removed++
 		}
 	}
 	return removed, nil
@@ -1093,6 +1118,107 @@ func (s *FileStore) AcceptConsent(userID, version, ip string) error {
 		s.st.Users[i].ConsentVersion = version
 		s.st.Users[i].ConsentAt = time.Now().UTC()
 		s.st.Users[i].ConsentIP = ip
+		return s.persistLocked()
+	}
+	return ErrNotFound
+}
+
+// SetProjectPlan меняет тариф проекта и срок оплаты.
+func (s *FileStore) SetProjectPlan(projectID, planID string, paidUntil time.Time) error {
+	if _, ok := LookupPlan(planID); !ok {
+		return fmt.Errorf("%w: тариф %q", ErrInvalid, planID)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.st.Projects {
+		if s.st.Projects[i].ID != projectID {
+			continue
+		}
+		s.st.Projects[i].Plan = planID
+		s.st.Projects[i].PaidUntil = paidUntil.UTC()
+		return s.persistLocked()
+	}
+	return ErrNotFound
+}
+
+// AddPayment записывает платёж и продлевает оплату проекта на months
+// месяцев от текущей даты оплаты (или от сегодня, если она истекла).
+func (s *FileStore) AddPayment(projectID string, amount int64, months int, method, comment, actor string) (Payment, error) {
+	if amount <= 0 || months <= 0 {
+		return Payment{}, fmt.Errorf("%w: сумма и период должны быть положительными", ErrInvalid)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.st.Projects {
+		if s.st.Projects[i].ID != projectID {
+			continue
+		}
+		p := &s.st.Projects[i]
+		base := p.PaidUntil
+		if base.Before(time.Now()) {
+			base = time.Now()
+		}
+		p.PaidUntil = base.AddDate(0, months, 0)
+		pay := Payment{
+			ID: randomHex(8), ProjectID: projectID, Amount: amount, Months: months,
+			Method: method, Comment: comment, Actor: actor, CreatedAt: time.Now().UTC(),
+		}
+		s.st.Payments = append(s.st.Payments, pay)
+		if err := s.persistLocked(); err != nil {
+			return Payment{}, err
+		}
+		return pay, nil
+	}
+	return Payment{}, ErrNotFound
+}
+
+// Payments возвращает платежи проекта (свежие первыми) или все при пустом id.
+func (s *FileStore) Payments(projectID string) []Payment {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Payment, 0, len(s.st.Payments))
+	for _, p := range s.st.Payments {
+		if projectID == "" || p.ProjectID == projectID {
+			out = append(out, p)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out
+}
+
+// ProjectUsers — сколько пользователей имеют доступ к проекту.
+func (s *FileStore) ProjectUsers(projectID string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, u := range s.st.Users {
+		for _, id := range u.Projects {
+			if id == projectID {
+				n++
+				break
+			}
+		}
+	}
+	return n
+}
+
+// SetUserDisabled закрывает или открывает доступ. При закрытии сессии
+// пользователя удаляются: выключение должно действовать сразу.
+func (s *FileStore) SetUserDisabled(userID string, disabled bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.st.Users {
+		if s.st.Users[i].ID != userID {
+			continue
+		}
+		s.st.Users[i].Disabled = disabled
+		if disabled {
+			for key, sess := range s.st.Sessions {
+				if sess.UserID == userID {
+					delete(s.st.Sessions, key)
+				}
+			}
+		}
 		return s.persistLocked()
 	}
 	return ErrNotFound

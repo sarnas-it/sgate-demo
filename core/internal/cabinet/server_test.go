@@ -1146,3 +1146,159 @@ func TestConsentGate(t *testing.T) {
 		t.Errorf("согласие не зафиксировано: %+v", got)
 	}
 }
+
+// Тарифы: лимиты запусков, отключение SCA/DAST и лимит пользователей.
+func TestPlanLimits(t *testing.T) {
+	old := plans
+	plans = append(plans, Plan{
+		ID: "test", Name: "Тест", PriceMonth: 100, Users: 1,
+		RunsPerDay: 2, RetDays: 30, RetRuns: 2,
+	})
+	t.Cleanup(func() { plans = old })
+
+	env := setupEnv(t)
+	if err := env.store.SetProjectPlan(env.pa.ID, "test", time.Now().Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	// SCA и DAST выключены тарифом.
+	for _, path := range []string{"/api/v1/sca", "/api/v1/dast"} {
+		req, _ := http.NewRequest(http.MethodPost, env.ts.URL+path, bytes.NewReader([]byte(`{}`)))
+		req.Header.Set("Authorization", "Bearer "+env.tokenA)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("%s: код %d, ожидался 403", path, resp.StatusCode)
+		}
+	}
+
+	// Два запуска в сутки, третий — 429.
+	for i, want := range []int{201, 201, 429} {
+		body, _ := json.Marshal(sampleRun(fmt.Sprintf("plan-%d", i)))
+		req, _ := http.NewRequest(http.MethodPost, env.ts.URL+"/api/v1/runs", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+env.tokenA)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("запуск %d: код %d, ожидался %d", i+1, resp.StatusCode, want)
+		}
+	}
+
+	// Лимит пользователей: viewer уже в проекте, второй не влезает.
+	if _, err := env.store.CreateUser("second@example.com", "second-pass-12", "viewer", nil); err != nil {
+		t.Fatal(err)
+	}
+	var secondID string
+	for _, u := range env.store.ListUsers() {
+		if u.Email == "second@example.com" {
+			secondID = u.ID
+		}
+	}
+	admin := login(t, env.ts, "admin@example.com", "admin-pass-12")
+	_, page := fetch(t, admin, env.ts.URL+"/admin/users/"+secondID)
+	m := csrfRe.FindStringSubmatch(page)
+	resp, err := admin.PostForm(env.ts.URL+"/admin/users/"+secondID+"/projects",
+		url.Values{"csrf": {m[1]}, "projects": {env.pa.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(body), "допускает 1 пользователей") {
+		t.Errorf("лимит пользователей не сработал:\n%s", body)
+	}
+}
+
+// Неоплаченный тариф блокирует загрузку, но не чтение; платёж продлевает.
+func TestBillingPayment(t *testing.T) {
+	env := setupEnv(t)
+	if err := env.store.SetProjectPlan(env.pa.ID, "team", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(sampleRun("unpaid"))
+	req, _ := http.NewRequest(http.MethodPost, env.ts.URL+"/api/v1/runs", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+env.tokenA)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusPaymentRequired {
+		t.Fatalf("неоплаченный проект: код %d, ожидался 402", resp.StatusCode)
+	}
+
+	pay, err := env.store.AddPayment(env.pa.ID, 9900, 1, "счёт", "первый месяц", "admin@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pay.Amount != 9900 || pay.Months != 1 {
+		t.Fatalf("платёж записан неверно: %+v", pay)
+	}
+	var paid Project
+	for _, pr := range env.store.ListProjects() {
+		if pr.ID == env.pa.ID {
+			paid = pr
+		}
+	}
+	if !paid.PaidUntil.After(time.Now()) {
+		t.Fatal("оплата не продлена")
+	}
+
+	req, _ = http.NewRequest(http.MethodPost, env.ts.URL+"/api/v1/runs", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+env.tokenA)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("после оплаты: код %d, ожидался 201", resp.StatusCode)
+	}
+	if _, err := env.store.AddPayment(env.pa.ID, 0, 1, "", "", ""); err == nil {
+		t.Error("нулевой платёж должен отвергаться")
+	}
+	if len(env.store.Payments(env.pa.ID)) != 1 {
+		t.Errorf("журнал платежей: %d записей", len(env.store.Payments(env.pa.ID)))
+	}
+
+	// Страница тарифов открывается.
+	admin := login(t, env.ts, "admin@example.com", "admin-pass-12")
+	if code, page := fetch(t, admin, env.ts.URL+"/admin/billing"); code != http.StatusOK || !strings.Contains(page, "Журнал платежей") {
+		t.Errorf("страница оплаты: код %d", code)
+	}
+}
+
+// Выключенный пользователь не входит и теряет активную сессию.
+func TestUserDisabled(t *testing.T) {
+	env := setupEnv(t)
+	viewer := login(t, env.ts, "viewer@example.com", "viewer-pass-12")
+	var viewerID string
+	for _, u := range env.store.ListUsers() {
+		if u.Email == "viewer@example.com" {
+			viewerID = u.ID
+		}
+	}
+	admin := login(t, env.ts, "admin@example.com", "admin-pass-12")
+	_, page := fetch(t, admin, env.ts.URL+"/admin/users")
+	m := csrfRe.FindStringSubmatch(page)
+	resp, err := admin.PostForm(env.ts.URL+"/admin/users/"+viewerID+"/status",
+		url.Values{"csrf": {m[1]}, "status": {"disable"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	_, page = fetch(t, viewer, env.ts.URL+"/")
+	if !strings.Contains(page, "Вход в кабинет") {
+		t.Error("выключенный пользователь остался в кабинете")
+	}
+	if _, err := env.store.Authenticate("viewer@example.com", "viewer-pass-12"); err == nil {
+		t.Error("выключенный пользователь вошёл по паролю")
+	}
+}

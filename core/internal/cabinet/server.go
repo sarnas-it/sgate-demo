@@ -196,7 +196,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /admin/users/{id}", s.handleUserProjects)
 	mux.HandleFunc("POST /admin/users/{id}/projects", s.post(s.handleSetUserProjects))
 	mux.HandleFunc("POST /admin/users/{id}/reset", s.post(s.handleCreateReset))
+	mux.HandleFunc("POST /admin/users/{id}/status", s.post(s.handleUserStatus))
 	mux.HandleFunc("GET /admin/audit", s.handleAudit)
+	mux.HandleFunc("GET /admin/billing", s.handleBilling)
+	mux.HandleFunc("POST /admin/projects/{id}/plan", s.post(s.handleSetPlan))
+	mux.HandleFunc("POST /admin/projects/{id}/payment", s.post(s.handleAddPayment))
 
 	mux.HandleFunc("GET /account", s.handleAccount)
 	mux.HandleFunc("POST /account/password", s.post(s.handleChangePassword))
@@ -282,7 +286,13 @@ func (s *Server) currentUser(r *http.Request) (User, bool) {
 	if err != nil {
 		return User{}, false
 	}
-	return s.store.SessionUser(c.Value)
+	u, ok := s.store.SessionUser(c.Value)
+	if ok && u.Disabled {
+		// Отключённый пользователь не должен дорабатывать старую сессию.
+		s.store.DeleteSession(c.Value)
+		return User{}, false
+	}
+	return u, ok
 }
 
 func (s *Server) requireUser(w http.ResponseWriter, r *http.Request) (User, bool) {
@@ -312,8 +322,13 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (User, boo
 
 // takeIngest проверяет суточную квоту запусков на проект. Один токен не
 // должен забивать диск: 200 запусков в сутки — уже аномалия для CI.
-func (s *Server) takeIngest(projectID string) bool {
-	if s.ingestDaily <= 0 {
+func (s *Server) takeIngest(projectID string, limit int) bool {
+	// Тариф задаёт лимит, SGATE_INGEST_DAILY может только ужесточить его
+	// (например, на время инцидента).
+	if s.ingestDaily > 0 && (limit <= 0 || s.ingestDaily < limit) {
+		limit = s.ingestDaily
+	}
+	if limit <= 0 {
 		return true
 	}
 	day := time.Now().UTC().Format("2006-01-02")
@@ -323,42 +338,42 @@ func (s *Server) takeIngest(projectID string) bool {
 		s.quotaDay = day
 		s.quota = map[string]int{}
 	}
-	if s.quota[projectID] >= s.ingestDaily {
+	if s.quota[projectID] >= limit {
 		return false
 	}
 	s.quota[projectID]++
 	return true
 }
 
-// RetentionOnce применяет политику хранения и пишет запись в журнал.
-func (s *Server) RetentionOnce(maxAge time.Duration, maxPerProject int) {
-	removed, err := s.store.CleanupRetention(maxAge, maxPerProject)
-	if err != nil {
-		slog.Error("retention", "err", err)
-		return
+// RetentionOnce применяет политику хранения по тарифам проектов.
+func (s *Server) RetentionOnce() {
+	removed := 0
+	for _, p := range s.store.ListProjects() {
+		plan, err := PlanFor(p)
+		if err != nil {
+			continue
+		}
+		n, _ := s.store.CleanupProjectRetention(p.ID, time.Duration(plan.RetDays)*24*time.Hour, plan.RetRuns)
+		removed += n
 	}
 	if removed == 0 {
 		return
 	}
 	s.audit.Add(AuditEntry{Actor: "system", Action: "retention.cleanup",
 		Result: fmt.Sprintf("removed=%d", removed)})
-	slog.Info("retention", "removed", removed,
-		"max_age", maxAge.String(), "max_per_project", maxPerProject)
+	slog.Info("retention", "removed", removed)
 }
 
 // RetentionLoop чистит запуски сразу и затем раз в сутки.
-func (s *Server) RetentionLoop(maxAge time.Duration, maxPerProject int, interval time.Duration) {
-	if maxAge <= 0 && maxPerProject <= 0 {
-		return
-	}
+func (s *Server) RetentionLoop(interval time.Duration) {
 	if interval <= 0 {
 		interval = 24 * time.Hour
 	}
-	s.RetentionOnce(maxAge, maxPerProject)
+	s.RetentionOnce()
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for range t.C {
-		s.RetentionOnce(maxAge, maxPerProject)
+		s.RetentionOnce()
 	}
 }
 
@@ -1025,6 +1040,22 @@ func (s *Server) handleUserProjects(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "bad form", http.StatusBadRequest)
 			return
 		}
+		// Лимит пользователей на проект — из тарифа.
+		for _, pid := range r.Form["projects"] {
+			proj, found := s.findProject(pid)
+			if !found {
+				continue
+			}
+			plan, _ := PlanFor(proj)
+			count := s.store.ProjectUsers(pid)
+			if containsProject(target.Projects, pid) {
+				count--
+			}
+			if plan.Users > 0 && count+1 > plan.Users {
+				s.renderUsers(w, r, u, fmt.Sprintf("Тариф «%s» допускает %d пользователей на проект %s.", plan.Name, plan.Users, proj.Name))
+				return
+			}
+		}
 		if err := s.store.SetUserProjects(target.ID, r.Form["projects"]); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -1059,7 +1090,13 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if !s.takeIngest(project.ID) {
+	plan, _ := PlanFor(project)
+	if plan.PriceMonth > 0 && !project.PaidUntil.After(time.Now()) {
+		s.audit.Add(AuditEntry{Actor: project.ID, IP: clientIP(r), Action: "ingest.unpaid", Result: "402"})
+		http.Error(w, "доступ проекта не оплачен: обратитесь к администратору кабинета", http.StatusPaymentRequired)
+		return
+	}
+	if !s.takeIngest(project.ID, plan.RunsPerDay) {
 		s.audit.Add(AuditEntry{Actor: project.ID, IP: clientIP(r), Action: "ingest.quota", Result: "429"})
 		http.Error(w, "суточная квота запусков проекта исчерпана", http.StatusTooManyRequests)
 		return
@@ -1087,6 +1124,15 @@ func (s *Server) handleSCAIngest(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	plan, _ := PlanFor(project)
+	if !plan.SCA {
+		http.Error(w, "тариф проекта не включает анализ зависимостей", http.StatusForbidden)
+		return
+	}
+	if plan.PriceMonth > 0 && !project.PaidUntil.After(time.Now()) {
+		http.Error(w, "доступ проекта не оплачен", http.StatusPaymentRequired)
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<20)
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -1108,6 +1154,15 @@ func (s *Server) handleDASTIngest(w http.ResponseWriter, r *http.Request) {
 	project, ok := s.projectFromToken(r)
 	if !ok {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	plan, _ := PlanFor(project)
+	if !plan.DAST {
+		http.Error(w, "тариф проекта не включает динамический анализ", http.StatusForbidden)
+		return
+	}
+	if plan.PriceMonth > 0 && !project.PaidUntil.After(time.Now()) {
+		http.Error(w, "доступ проекта не оплачен", http.StatusPaymentRequired)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<20)
@@ -1181,8 +1236,15 @@ func (s *Server) handleProjectPage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	plan, _ := PlanFor(*project)
+	active := plan.PriceMonth == 0 || project.PaidUntil.After(time.Now())
+	daysLeft := 0
+	if project.PaidUntil.After(time.Now()) {
+		daysLeft = int(time.Until(project.PaidUntil).Hours() / 24)
+	}
 	s.render(w, r, "project", map[string]any{
 		"Title": project.Name, "User": u, "IsAdmin": u.Role == "admin",
+		"Plan": plan, "PlanActive": active, "DaysLeft": daysLeft,
 		"Project": project, "Runs": sums,
 		"HasSCA": hasSCA, "SCA": sca, "SCAStats": scaStats, "SCARows": scaRows(sca),
 		"HasDAST": hasDAST, "DAST": dastRep, "DASTStats": dastRep.Stats(),
@@ -1417,6 +1479,144 @@ func (s *Server) handle2FADisable(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit.Add(AuditEntry{Actor: u.Email, IP: clientIP(r), Action: "2fa.disable", Result: "ok"})
 	s.renderAccount(w, r, u, "2FA выключена.", "")
+}
+
+// containsProject — есть ли проект в списке доступа пользователя.
+func containsProject(list []string, id string) bool {
+	for _, v := range list {
+		if v == id {
+			return true
+		}
+	}
+	return false
+}
+
+// handleBilling — тарифы, оплата и журнал платежей.
+func (s *Server) handleBilling(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	s.renderBilling(w, r, u, "")
+}
+
+func (s *Server) renderBilling(w http.ResponseWriter, r *http.Request, u User, message string) {
+	type row struct {
+		Project  Project
+		Plan     Plan
+		Users    int
+		Active   bool
+		DaysLeft int
+	}
+	rows := make([]row, 0)
+	for _, p := range s.store.ListProjects() {
+		plan, _ := PlanFor(p)
+		active := plan.PriceMonth == 0 || p.PaidUntil.After(time.Now())
+		days := 0
+		if p.PaidUntil.After(time.Now()) {
+			days = int(time.Until(p.PaidUntil).Hours() / 24)
+		}
+		rows = append(rows, row{Project: p, Plan: plan, Users: s.store.ProjectUsers(p.ID), Active: active, DaysLeft: days})
+	}
+	s.render(w, r, "billing", map[string]any{
+		"Title": "Тарифы и оплата", "User": u, "IsAdmin": true,
+		"Plans": Plans(), "Rows": rows, "Payments": s.store.Payments(""),
+		"Message": message,
+	})
+}
+
+func (s *Server) findProject(id string) (Project, bool) {
+	for _, p := range s.store.ListProjects() {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return Project{}, false
+}
+
+func (s *Server) handleSetPlan(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	project, found := s.findProject(r.PathValue("id"))
+	if !found {
+		http.NotFound(w, r)
+		return
+	}
+	planID := r.FormValue("plan")
+	if err := s.store.SetProjectPlan(project.ID, planID, project.PaidUntil); err != nil {
+		s.renderBilling(w, r, u, err.Error())
+		return
+	}
+	s.audit.Add(AuditEntry{Actor: u.Email, IP: clientIP(r), Action: "project.plan", Target: project.Name, Result: planID})
+	s.renderBilling(w, r, u, "Тариф проекта "+project.Name+" изменён на "+planID+".")
+}
+
+func (s *Server) handleAddPayment(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	project, found := s.findProject(r.PathValue("id"))
+	if !found {
+		http.NotFound(w, r)
+		return
+	}
+	amount, _ := strconv.ParseInt(strings.TrimSpace(r.FormValue("amount")), 10, 64)
+	months, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("months")))
+	pay, err := s.store.AddPayment(project.ID, amount, months, r.FormValue("method"), r.FormValue("comment"), u.Email)
+	if err != nil {
+		s.renderBilling(w, r, u, err.Error())
+		return
+	}
+	s.audit.Add(AuditEntry{Actor: u.Email, IP: clientIP(r), Action: "billing.payment",
+		Target: project.Name, Result: fmt.Sprintf("%d₽/%dмес", pay.Amount, pay.Months)})
+	s.renderBilling(w, r, u, fmt.Sprintf("Платёж %d ₽ записан: %s оплачен на %d мес.", pay.Amount, project.Name, pay.Months))
+}
+
+// handleUserStatus выключает и включает доступ пользователя.
+func (s *Server) handleUserStatus(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	target, found := s.store.UserByID(r.PathValue("id"))
+	if !found {
+		http.NotFound(w, r)
+		return
+	}
+	disable := r.FormValue("status") == "disable"
+	if target.ID == u.ID && disable {
+		s.renderUsers(w, r, u, "Нельзя выключить самого себя.")
+		return
+	}
+	if err := s.store.SetUserDisabled(target.ID, disable); err != nil {
+		s.renderUsers(w, r, u, err.Error())
+		return
+	}
+	action := "user.enable"
+	if disable {
+		action = "user.disable"
+	}
+	s.audit.Add(AuditEntry{Actor: u.Email, IP: clientIP(r), Action: action, Target: target.Email, Result: "ok"})
+	msg := "Доступ открыт: " + target.Email
+	if disable {
+		msg = "Доступ закрыт: " + target.Email
+	}
+	s.renderUsers(w, r, u, msg)
 }
 
 // handleAudit — журнал действий для администратора.
