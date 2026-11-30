@@ -164,6 +164,11 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <div class="card">
 <h1>{{.Project.Name}}</h1>
 <div class="muted" style="margin:-4px 0 6px">{{.Repo}} · <a href="{{url "/projects/"}}{{.Project.ID}}">страница проекта</a></div>
+<div class="legend">Скачать отчёт:
+<a href="{{url "/runs/"}}{{.Run.Meta.ID}}/report.pdf">PDF</a> ·
+<a href="{{url "/runs/"}}{{.Run.Meta.ID}}/report.md">Markdown</a> ·
+<a href="{{url "/runs/"}}{{.Run.Meta.ID}}/report.sarif">SARIF</a>
+</div>
 <div class="legend">Результаты проверки репозитория. «Уровень» — насколько опасно; «Проблема» — что нашёл анализатор; «Где» — место в коде; «Источник» — чем найдено.</div>
 <div class="muted">
 запуск <code>{{.Run.Meta.ID}}</code>
