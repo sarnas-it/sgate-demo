@@ -899,6 +899,7 @@ func TestProjectConnectPage(t *testing.T) {
 	for _, want := range []string{
 		"CABINET_URL=", "SGATE_CABINET_TOKEN", "scripts/cabinet-upload.sh",
 		"SGATE SAST", "зависимости", "DAST", "github.com/acme/a",
+		`${{ secrets.SGATE_CABINET_TOKEN }}`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("инструкция не содержит %q", want)
@@ -910,6 +911,9 @@ func TestProjectConnectPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := login(t, env.ts, "nope@example.com", "nope-pass-12")
+	if strings.Contains(page, "$${{") {
+		t.Error("в сниппете двойной доллар")
+	}
 	if code, _ := fetch(t, other, env.ts.URL+"/projects/"+env.pa.ID+"/connect"); code != http.StatusNotFound {
 		t.Errorf("чужая инструкция: код %d, ожидался 404", code)
 	}

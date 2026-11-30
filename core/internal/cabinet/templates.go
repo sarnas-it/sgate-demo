@@ -585,8 +585,8 @@ CABINET_TOKEN=&lt;токен проекта&gt;</pre>
 <h2>2. SAST: запуск и загрузка</h2>
 <pre>- name: SGATE SAST
   env:
-    CABINET_URL: ${{ "${{ secrets.SGATE_CABINET_URL }}" }}
-    CABINET_TOKEN: ${{ "${{ secrets.SGATE_CABINET_TOKEN }}" }}
+    CABINET_URL: {{ "${{ secrets.SGATE_CABINET_URL }}" }}
+    CABINET_TOKEN: {{ "${{ secrets.SGATE_CABINET_TOKEN }}" }}
   run: |
     sgate -repo . -config analyzers.yaml -format sarif --record runs
     scripts/cabinet-upload.sh run runs</pre>
@@ -597,8 +597,8 @@ CABINET_TOKEN=&lt;токен проекта&gt;</pre>
 <h2>3. Зависимости (SCA)</h2>
 <pre>- name: SGATE SCA
   env:
-    CABINET_URL: ${{ "${{ secrets.SGATE_CABINET_URL }}" }}
-    CABINET_TOKEN: ${{ "${{ secrets.SGATE_CABINET_TOKEN }}" }}
+    CABINET_URL: {{ "${{ secrets.SGATE_CABINET_URL }}" }}
+    CABINET_TOKEN: {{ "${{ secrets.SGATE_CABINET_TOKEN }}" }}
   run: |
     deps scan --repo . --json sca.json
     scripts/cabinet-upload.sh sca sca.json</pre>
@@ -608,8 +608,8 @@ CABINET_TOKEN=&lt;токен проекта&gt;</pre>
 <h2>4. DAST (по согласованному стенду)</h2>
 <pre>- name: SGATE DAST
   env:
-    CABINET_URL: ${{ "${{ secrets.SGATE_CABINET_URL }}" }}
-    CABINET_TOKEN: ${{ "${{ secrets.SGATE_CABINET_TOKEN }}" }}
+    CABINET_URL: {{ "${{ secrets.SGATE_CABINET_URL }}" }}
+    CABINET_TOKEN: {{ "${{ secrets.SGATE_CABINET_TOKEN }}" }}
   run: |
     DAST_CONFIRM=1 sgatedast anon -config dast/anon.yaml -cabinet-out dast.json
     scripts/cabinet-upload.sh dast dast.json</pre>
