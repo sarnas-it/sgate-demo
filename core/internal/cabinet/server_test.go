@@ -691,3 +691,39 @@ func TestIndexOneLinkPerRunRow(t *testing.T) {
 		t.Error("нет ссылки на страницу проекта")
 	}
 }
+
+// Суточная квота: третья загрузка сверх лимита получает 429.
+func TestIngestQuota(t *testing.T) {
+	t.Setenv("SGATE_INGEST_DAILY", "2")
+	env := setupEnv(t)
+	for i, want := range []int{201, 201, 429} {
+		body, _ := json.Marshal(sampleRun(fmt.Sprintf("quota-%d", i)))
+		req, _ := http.NewRequest(http.MethodPost, env.ts.URL+"/api/v1/runs", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+env.tokenA)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("загрузка %d: код %d, ожидался %d", i+1, resp.StatusCode, want)
+		}
+	}
+}
+
+// Журнал ротируется по размеру, а не растёт бесконечно.
+func TestAuditRotation(t *testing.T) {
+	old := auditMaxBytes
+	auditMaxBytes = 400
+	defer func() { auditMaxBytes = old }()
+
+	env := setupEnv(t)
+	for i := 0; i < 5; i++ {
+		jar, _ := cookiejar.New(nil)
+		c := &http.Client{Jar: jar}
+		postLogin(t, c, env.ts.URL, "admin@example.com", "wrong-password").Body.Close()
+	}
+	if _, err := os.Stat(filepath.Join(env.store.Dir(), "audit.log.1")); err != nil {
+		t.Fatalf("ротация не сработала: %v", err)
+	}
+}

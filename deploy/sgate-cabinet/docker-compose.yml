@@ -14,6 +14,11 @@ services:
       SGATE_LOGIN_WINDOW: "${SGATE_LOGIN_WINDOW:-15m}"
       # сколько последних запусков на проект показывать на главной
       SGATE_INDEX_PER: "${SGATE_INDEX_PER:-3}"
+      # политика хранения: старше 180 дней или сверх 100 на проект — удалить
+      SGATE_RETENTION_DAYS: "${SGATE_RETENTION_DAYS:-180}"
+      SGATE_RETENTION_RUNS: "${SGATE_RETENTION_RUNS:-100}"
+      # суточная квота запусков на проект (0 — без лимита)
+      SGATE_INGEST_DAILY: "${SGATE_INGEST_DAILY:-200}"
       SGATE_METRICS_TOKEN: "${SGATE_METRICS_TOKEN}"
     ports:
       - "127.0.0.1:8090:8090"

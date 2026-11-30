@@ -62,10 +62,16 @@ type Session struct {
 }
 
 type state struct {
+	// Version — версия формата state.json. Ноль означает файл без версии
+	// (до 30.11.2026): он мигрируется на месте при открытии хранилища.
+	Version  int                `json:"version"`
 	Users    []User             `json:"users"`
 	Projects []Project          `json:"projects"`
 	Sessions map[string]Session `json:"sessions"`
 }
+
+// StateVersion — текущая версия формата state.json.
+const StateVersion = 1
 
 // FileStore — файловое хранилище состояния и запусков.
 type FileStore struct {
@@ -107,14 +113,27 @@ func NewFileStore(dir string) (*FileStore, error) {
 		return nil, fmt.Errorf("хранилище: %w", err)
 	}
 	s := &FileStore{dir: dir, sessions: sessionLife}
-	s.st = state{Sessions: map[string]Session{}}
+	s.st = state{Version: StateVersion, Sessions: map[string]Session{}}
 	raw, err := os.ReadFile(filepath.Join(dir, "state.json"))
 	if err == nil {
-		if err := json.Unmarshal(raw, &s.st); err != nil {
+		var loaded state
+		if err := json.Unmarshal(raw, &loaded); err != nil {
 			return nil, fmt.Errorf("state.json: %w", err)
 		}
+		s.st = loaded
 		if s.st.Sessions == nil {
 			s.st.Sessions = map[string]Session{}
+		}
+		switch {
+		case s.st.Version > StateVersion:
+			// Откат на старую версию кабинета не должен молча съесть новые
+			// поля: лучше не стартовать, чем потерять данные.
+			return nil, fmt.Errorf("state.json версии %d новее кабинета (%d)", s.st.Version, StateVersion)
+		case s.st.Version < StateVersion:
+			s.st.Version = StateVersion
+			if err := s.persistLocked(); err != nil {
+				return nil, fmt.Errorf("миграция state.json: %w", err)
+			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -751,4 +770,65 @@ func (s *FileStore) DAST(projectID string) (DASTReport, bool) {
 		return DASTReport{}, false
 	}
 	return rep, true
+}
+
+// CleanupRetention удаляет запуски старше maxAge и оставляет не больше
+// maxPerProject свежих на проект. Нулевые значения отключают правило.
+// Возвращает число удалённых запусков.
+func (s *FileStore) CleanupRetention(maxAge time.Duration, maxPerProject int) (int, error) {
+	if s.dir == "" {
+		return 0, nil
+	}
+	cutoff := time.Time{}
+	if maxAge > 0 {
+		cutoff = time.Now().UTC().Add(-maxAge)
+	}
+	projects, err := os.ReadDir(filepath.Join(s.dir, "runs"))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	removed := 0
+	for _, p := range projects {
+		if !p.IsDir() || !projectIDRe.MatchString(p.Name()) {
+			continue
+		}
+		pid := p.Name()
+		files, err := os.ReadDir(filepath.Join(s.dir, "runs", pid))
+		if err != nil {
+			continue
+		}
+		type item struct {
+			name  string
+			start time.Time
+		}
+		items := make([]item, 0, len(files))
+		for _, f := range files {
+			if f.IsDir() || !strings.HasSuffix(f.Name(), ".json") {
+				continue
+			}
+			id := strings.TrimSuffix(f.Name(), ".json")
+			r, err := s.getRunFile(pid, id)
+			if err != nil {
+				// Битый файл не трогаем: это повод разобраться, а не молча
+				// удалить данные.
+				continue
+			}
+			items = append(items, item{name: f.Name(), start: r.Meta.Started})
+		}
+		sort.Slice(items, func(i, j int) bool { return items[i].start.After(items[j].start) })
+		for i, it := range items {
+			old := !cutoff.IsZero() && it.start.Before(cutoff)
+			excess := maxPerProject > 0 && i >= maxPerProject
+			if !old && !excess {
+				continue
+			}
+			if err := os.Remove(filepath.Join(s.dir, "runs", pid, it.name)); err == nil {
+				removed++
+			}
+		}
+	}
+	return removed, nil
 }
