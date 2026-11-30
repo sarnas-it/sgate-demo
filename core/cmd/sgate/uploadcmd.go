@@ -50,7 +50,8 @@ func cmdUpload(args []string) (int, error) {
 		return 2, err
 	}
 
-	endpoint := strings.TrimRight(*url, "/") + "/api/v1/" + *kind
+	pathByKind := map[string]string{"run": "runs", "sca": "sca", "dast": "dast"}
+	endpoint := strings.TrimRight(*url, "/") + "/api/v1/" + pathByKind[*kind]
 	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return 2, err

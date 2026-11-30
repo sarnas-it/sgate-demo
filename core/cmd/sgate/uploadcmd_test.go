@@ -52,7 +52,7 @@ func TestUploadRun(t *testing.T) {
 	if err != nil || code != 0 {
 		t.Fatalf("upload: code %d, err %v", code, err)
 	}
-	if gotKind != "run" || gotAuth != "Bearer secret" {
+	if gotKind != "runs" || gotAuth != "Bearer secret" {
 		t.Fatalf("kind %q, auth %q", gotKind, gotAuth)
 	}
 	var payload runs.Run
