@@ -74,7 +74,7 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 {{if .User}}<header>
 <span class="brand">SGATE</span>
 <a href="{{url "/"}}">запуски</a>
-{{if .IsAdmin}}<a href="{{url "/projects"}}">проекты</a><a href="{{url "/admin/users"}}">пользователи</a><a href="{{url "/admin/audit"}}">журнал</a>{{end}}
+{{if .IsAdmin}}<a href="{{url "/projects"}}">проекты</a><a href="{{url "/admin/users"}}">пользователи</a><a href="{{url "/admin/billing"}}">оплата</a><a href="{{url "/admin/audit"}}">журнал</a>{{end}}
 <span class="spacer"></span>
 <a href="{{url "/account"}}">{{.User.Email}}</a>
 <form method="post" action="{{url "/logout"}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">выход</button></form>
@@ -298,11 +298,17 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <button class="primary" type="submit">Создать</button>
 </form>
 <table>
-<thead><tr><th>Email</th><th>Роль</th><th>Проекты</th><th></th></tr></thead>
+<thead><tr><th>Email</th><th>Роль</th><th>Проекты</th><th>Доступ</th><th></th></tr></thead>
 <tbody>
 {{range .Users}}
 <tr><td>{{.Email}}</td><td>{{.Role}}</td><td class="muted">{{len .Projects}}</td>
-<td><a href="{{url "/admin/users/"}}{{.ID}}">проекты</a></td></tr>
+<td>{{if .Disabled}}<span class="chip sev-crit">выключен</span>{{else}}<span class="chip sev-low">активен</span>{{end}}</td>
+<td><a href="{{url "/admin/users/"}}{{.ID}}">проекты</a>
+<form method="post" action="{{url "/admin/users/"}}{{.ID}}/status" style="display:inline">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="status" value="{{if .Disabled}}enable{{else}}disable{{end}}">
+<button type="submit">{{if .Disabled}}включить{{else}}выключить{{end}}</button>
+</form></td></tr>
 {{end}}
 </tbody></table>
 </div>
@@ -361,6 +367,11 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <div class="card">
 <h1>{{.Project.Name}}</h1>
 <div class="legend">Репозиторий <code>{{.Project.Repo}}</code> · создан {{date .Project.CreatedAt}} · <a href="{{url "/projects/"}}{{.Project.ID}}/report.pdf">скачать отчёт (PDF)</a> · <a href="{{url "/projects/"}}{{.Project.ID}}/connect">как подключить CI</a></div>
+<div class="chips">
+<span class="chip sev-info">тариф {{.Plan.Name}}{{if .Plan.PriceMonth}} · {{.Plan.PriceMonth}} ₽/мес{{else}} · бесплатно{{end}}</span>
+{{if .Plan.PriceMonth}}<span class="chip {{if .PlanActive}}sev-low{{else}}sev-crit{{end}}">{{if .PlanActive}}оплачен ещё {{.DaysLeft}} дн.{{else}}оплата истекла — загрузка закрыта{{end}}</span>{{end}}
+<span class="chip sev-info">{{.Plan.RunsPerDay}} запусков/сутки · хранение {{.Plan.RetDays}} дн./{{.Plan.RetRuns}}</span>
+</div>
 </div>
 
 <div class="card">
@@ -743,4 +754,62 @@ recovery-кодов, тексты обращений.</p>
 </form>
 <div class="legend">Фиксируются версия документа, дата, время и IP — чтобы согласие можно было подтвердить.</div>
 </div></main>{{template "foot"}}{{end}}
+
+{{define "billing"}}{{template "head" .}}
+<main>
+<div class="card">
+<h1>Тарифы и оплата</h1>
+{{if .Message}}<div class="msg">{{.Message}}</div>{{end}}
+<div class="legend">Тариф задаёт лимиты проекта: пользователи, запуски в сутки, срок хранения, SCA и DAST. Платёж продлевает оплату проекта.</div>
+<table>
+<thead><tr><th>Тариф</th><th>Цена</th><th>Пользователей</th><th>Запусков/сутки</th><th>Хранение</th><th>SCA / DAST</th></tr></thead>
+<tbody>
+{{range .Plans}}
+<tr><td><strong>{{.Name}}</strong> <code>{{.ID}}</code></td><td>{{if .PriceMonth}}{{.PriceMonth}} ₽/мес{{else}}бесплатно{{end}}</td><td>{{.Users}}</td><td>{{.RunsPerDay}}</td><td>{{.RetDays}} дн. / {{.RetRuns}}</td><td>{{if .SCA}}да{{else}}нет{{end}} / {{if .DAST}}да{{else}}нет{{end}}</td></tr>
+{{end}}
+</tbody></table>
+</div>
+
+<div class="card">
+<h2>Проекты</h2>
+<table>
+<thead><tr><th>Проект</th><th>Тариф</th><th>Оплачено до</th><th>Статус</th><th>Пользователей</th><th>Записать платёж</th></tr></thead>
+<tbody>
+{{range .Rows}}
+<tr>
+<td>{{.Project.Name}}</td>
+<td><form method="post" action="{{url "/admin/projects/"}}{{.Project.ID}}/plan" class="stack" style="margin:0">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<select name="plan">{{range $.Plans}}<option value="{{.ID}}" {{if eq .ID $.Plan.ID}}selected{{end}}>{{.Name}}</option>{{end}}</select>
+<button type="submit">сменить</button>
+</form></td>
+<td class="muted">{{if .Project.PaidUntil.IsZero}}—{{else}}{{date .Project.PaidUntil}}{{end}}</td>
+<td>{{if .Active}}<span class="chip sev-low">активен{{if .DaysLeft}} · {{.DaysLeft}} дн.{{end}}</span>{{else}}<span class="chip sev-crit">не оплачен</span>{{end}}</td>
+<td>{{.Users}}</td>
+<td><form method="post" action="{{url "/admin/projects/"}}{{.Project.ID}}/payment" class="stack" style="margin:0">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input name="amount" type="number" min="1" placeholder="₽" style="width:90px" required>
+<input name="months" type="number" min="1" max="24" placeholder="мес" style="width:70px" required>
+<input name="method" placeholder="способ" style="width:110px">
+<input name="comment" placeholder="комментарий" style="width:150px">
+<button type="submit">записать</button>
+</form></td>
+</tr>
+{{end}}
+</tbody></table>
+</div>
+
+<div class="card">
+<h2>Журнал платежей</h2>
+{{if .Payments}}
+<table>
+<thead><tr><th>Когда</th><th>Проект</th><th>Сумма</th><th>Период</th><th>Способ</th><th>Кто</th><th>Комментарий</th></tr></thead>
+<tbody>
+{{range .Payments}}
+<tr><td class="muted">{{date .CreatedAt}}</td><td><code>{{.ProjectID}}</code></td><td>{{.Amount}} ₽</td><td>{{.Months}} мес.</td><td class="muted">{{if .Method}}{{.Method}}{{else}}—{{end}}</td><td class="muted">{{.Actor}}</td><td class="muted">{{if .Comment}}{{.Comment}}{{else}}—{{end}}</td></tr>
+{{end}}
+</tbody></table>
+{{else}}<div class="empty">Платежей пока нет.</div>{{end}}
+</div>
+</main>{{template "foot"}}{{end}}
 `
