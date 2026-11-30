@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"code.sarnas.ru/sgate/internal/dast"
+	"code.sarnas.ru/sgate/internal/report"
 	"code.sarnas.ru/sgate/internal/runs"
 	"code.sarnas.ru/sgate/internal/sarif"
 )
@@ -152,6 +153,9 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /", s.handleIndex)
 	mux.HandleFunc("GET /runs/{id}", s.handleRunPage)
+	mux.HandleFunc("GET /runs/{id}/report.pdf", s.handleRunExport("pdf"))
+	mux.HandleFunc("GET /runs/{id}/report.md", s.handleRunExport("md"))
+	mux.HandleFunc("GET /runs/{id}/report.sarif", s.handleRunExport("sarif"))
 	mux.HandleFunc("GET /sca/{id}", s.handleSCAPage)
 
 	mux.HandleFunc("GET /projects", s.handleProjects)
@@ -525,6 +529,52 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		"PerOptions": opts,
 		"IsAdmin":    u.Role == "admin",
 	})
+}
+
+// handleRunExport отдаёт готовый отчёт по запуску: PDF для заказчика,
+// Markdown для тикета, SARIF для интеграций. Доступ — как к самому запуску.
+func (s *Server) handleRunExport(format string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		u, ok := s.requireUser(w, r)
+		if !ok {
+			return
+		}
+		run, project, err := s.store.FindRunWithProject(u, r.PathValue("id"))
+		if errors.Is(err, ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		name := project.ID + "-" + run.Meta.ID
+		opt := report.Options{
+			Title:        "Отчёт о статическом анализе",
+			Customer:     project.Name,
+			Confidential: true,
+		}
+		switch format {
+		case "pdf":
+			w.Header().Set("Content-Type", "application/pdf")
+			w.Header().Set("Content-Disposition", `attachment; filename="`+name+`.pdf"`)
+			if err := report.PDF(w, run, nil, opt); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+			}
+		case "md":
+			w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+			w.Header().Set("Content-Disposition", `attachment; filename="`+name+`.md"`)
+			if err := report.Markdown(w, run, nil, opt); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+			}
+		default: // sarif
+			w.Header().Set("Content-Type", "application/sarif+json")
+			w.Header().Set("Content-Disposition", `attachment; filename="`+name+`.sarif"`)
+			if err := sarif.Write(w, run.Findings, "SGATE"); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+			}
+		}
+	}
 }
 
 func (s *Server) handleRunPage(w http.ResponseWriter, r *http.Request) {

@@ -727,3 +727,55 @@ func TestAuditRotation(t *testing.T) {
 		t.Fatalf("ротация не сработала: %v", err)
 	}
 }
+
+// Экспорт отчёта по запуску: PDF, Markdown, SARIF — с теми же правами,
+// что и сам запуск.
+func TestRunExport(t *testing.T) {
+	env := setupEnv(t)
+	c := login(t, env.ts, "admin@example.com", "admin-pass-12")
+
+	cases := []struct {
+		path, ctype, marker string
+	}{
+		{"/runs/run-a/report.pdf", "application/pdf", "%PDF"},
+		{"/runs/run-a/report.md", "text/markdown", "# Отчёт о статическом анализе"},
+		{"/runs/run-a/report.sarif", "application/sarif+json", `"version": "2.1.0"`},
+	}
+	for _, tc := range cases {
+		resp, err := c.Get(env.ts.URL + tc.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("%s: код %d", tc.path, resp.StatusCode)
+			continue
+		}
+		if !strings.HasPrefix(resp.Header.Get("Content-Type"), tc.ctype) {
+			t.Errorf("%s: Content-Type %q", tc.path, resp.Header.Get("Content-Type"))
+		}
+		if !strings.Contains(string(body), tc.marker) {
+			t.Errorf("%s: нет маркера %q (первые байты %q)", tc.path, tc.marker, string(body[:min(len(body), 40)]))
+		}
+		if cd := resp.Header.Get("Content-Disposition"); !strings.Contains(cd, "attachment") {
+			t.Errorf("%s: нет attachment в %q", tc.path, cd)
+		}
+	}
+
+	// Чужой проект: отчёт не отдаётся.
+	if _, err := env.store.CreateUser("stranger@example.com", "stranger-pass-12", "viewer", []string{env.pb.ID}); err != nil {
+		t.Fatal(err)
+	}
+	stranger := login(t, env.ts, "stranger@example.com", "stranger-pass-12")
+	if resp, err := stranger.Get(env.ts.URL + "/runs/run-a/report.pdf"); err != nil || resp.StatusCode != http.StatusNotFound {
+		t.Errorf("чужой отчёт: %v %v", err, resp.StatusCode)
+	}
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
