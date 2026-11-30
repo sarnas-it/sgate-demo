@@ -238,7 +238,7 @@ func TestBasePathLinks(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
-	for _, want := range []string{`href="/sgate/runs/`, `action="/sgate/logout"`, `href="/sgate/projects"`} {
+	for _, want := range []string{`href="/sgate/projects/`, `action="/sgate/logout"`, `href="/sgate/projects"`} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("нет префикса в ссылке %q", want)
 		}
