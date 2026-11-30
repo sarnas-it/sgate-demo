@@ -918,3 +918,150 @@ func TestProjectConnectPage(t *testing.T) {
 		t.Errorf("чужая инструкция: код %d, ожидался 404", code)
 	}
 }
+
+// Полный цикл 2FA: включение, вход по коду, recovery-код, отказ после
+// серии неверных кодов.
+func TestTwoFactorLogin(t *testing.T) {
+	env := setupEnv(t)
+	c := login(t, env.ts, "admin@example.com", "admin-pass-12")
+
+	// Включение: секрет → код → recovery-коды.
+	_, account := fetch(t, c, env.ts.URL+"/account")
+	m := csrfRe.FindStringSubmatch(account)
+	if m == nil {
+		t.Fatal("нет csrf на странице аккаунта")
+	}
+	resp, err := c.PostForm(env.ts.URL+"/account/2fa/start", url.Values{"csrf": {m[1]}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	secretRe := regexp.MustCompile(`<pre>([A-Z2-7]{16,})</pre>`)
+	sm := secretRe.FindStringSubmatch(string(setup))
+	if sm == nil {
+		t.Fatalf("нет секрета на странице подключения 2FA:\n%s", setup)
+	}
+	secret := sm[1]
+	code, err := totpCode(secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m = csrfRe.FindStringSubmatch(string(setup))
+	resp, err = c.PostForm(env.ts.URL+"/account/2fa/enable", url.Values{"csrf": {m[1]}, "code": {code}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recoveryPage, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(recoveryPage), "2FA включена") {
+		t.Fatalf("2FA не включилась:\n%s", recoveryPage)
+	}
+	codesBlock := regexp.MustCompile(`<pre>((?:[0-9a-f]{10}\n)+)</pre>`).FindStringSubmatch(string(recoveryPage))
+	if codesBlock == nil {
+		t.Fatal("нет recovery-кодов")
+	}
+	recovery := strings.Fields(codesBlock[1])
+	if len(recovery) != 8 {
+		t.Fatalf("recovery-кодов %d", len(recovery))
+	}
+
+	// Выход и вход: после пароля — страница второго фактора.
+	m = csrfRe.FindStringSubmatch(string(recoveryPage))
+	if _, err := c.PostForm(env.ts.URL+"/logout", url.Values{"csrf": {m[1]}}); err != nil {
+		t.Fatal(err)
+	}
+	jar, _ := cookiejar.New(nil)
+	c2 := &http.Client{Jar: jar}
+	resp = postLogin(t, c2, env.ts.URL, "admin@example.com", "admin-pass-12")
+	twofaPage, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.HasSuffix(resp.Request.URL.Path, "/login/2fa") {
+		t.Fatalf("после пароля ожидался второй фактор, url %s", resp.Request.URL.Path)
+	}
+	code, _ = totpCode(secret, time.Now())
+	m = csrfRe.FindStringSubmatch(string(twofaPage))
+	resp, err = c2.PostForm(env.ts.URL+"/login/2fa", url.Values{"csrf": {m[1]}, "code": {code}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if !strings.HasSuffix(resp.Request.URL.Path, "/") {
+		t.Fatalf("после кода не пустило в кабинет: %s", resp.Request.URL.Path)
+	}
+	if code, _ := fetch(t, c2, env.ts.URL+"/"); code != http.StatusOK {
+		t.Error("сессия после 2FA не работает")
+	}
+
+	// Recovery-код вместо TOTP.
+	_, page := fetch(t, c2, env.ts.URL+"/account")
+	m = csrfRe.FindStringSubmatch(page)
+	if _, err := c2.PostForm(env.ts.URL+"/logout", url.Values{"csrf": {m[1]}}); err != nil {
+		t.Fatal(err)
+	}
+	jar2, _ := cookiejar.New(nil)
+	c3 := &http.Client{Jar: jar2}
+	resp = postLogin(t, c3, env.ts.URL, "admin@example.com", "admin-pass-12")
+	page2, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	m = csrfRe.FindStringSubmatch(string(page2))
+	resp, err = c3.PostForm(env.ts.URL+"/login/2fa", url.Values{"csrf": {m[1]}, "code": {recovery[0]}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if !strings.HasSuffix(resp.Request.URL.Path, "/") {
+		t.Errorf("recovery-код не пустил: %s", resp.Request.URL.Path)
+	}
+}
+
+// Пять неверных кодов — ожидание второго фактора сбрасывается.
+func TestTwoFactorLockout(t *testing.T) {
+	env := setupEnv(t)
+	c := login(t, env.ts, "admin@example.com", "admin-pass-12")
+	_, account := fetch(t, c, env.ts.URL+"/account")
+	m := csrfRe.FindStringSubmatch(account)
+	resp, _ := c.PostForm(env.ts.URL+"/account/2fa/start", url.Values{"csrf": {m[1]}})
+	setup, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	secret := regexp.MustCompile(`<pre>([A-Z2-7]{16,})</pre>`).FindStringSubmatch(string(setup))[1]
+	code, _ := totpCode(secret, time.Now())
+	m = csrfRe.FindStringSubmatch(string(setup))
+	resp, _ = c.PostForm(env.ts.URL+"/account/2fa/enable", url.Values{"csrf": {m[1]}, "code": {code}})
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	m = csrfRe.FindStringSubmatch(string(body))
+	if out, err := c.PostForm(env.ts.URL+"/logout", url.Values{"csrf": {m[1]}}); err == nil {
+		out.Body.Close()
+	}
+
+	jar, _ := cookiejar.New(nil)
+	c2 := &http.Client{Jar: jar}
+	resp = postLogin(t, c2, env.ts.URL, "admin@example.com", "admin-pass-12")
+	page, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	for i := 0; i < 5; i++ {
+		csrf := csrfRe.FindStringSubmatch(string(page))
+		if csrf == nil {
+			t.Fatalf("нет csrf на шаге %d", i+1)
+		}
+		resp, err := c2.PostForm(env.ts.URL+"/login/2fa", url.Values{"csrf": {csrf[1]}, "code": {"000000"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, _ = io.ReadAll(resp.Body)
+		resp.Body.Close()
+	}
+	if !strings.Contains(string(page), "Вход в кабинет") {
+		t.Fatalf("после 5 ошибок ожидался возврат ко входу, url %s", resp.Request.URL.Path)
+	}
+	// Ожидание второго фактора сброшено: страница кода уводит на вход.
+	resp, err := c2.Get(env.ts.URL + "/login/2fa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if !strings.HasSuffix(resp.Request.URL.Path, "/login") {
+		t.Errorf("после блокировки /login/2fa не увёл на вход: %s", resp.Request.URL.Path)
+	}
+}

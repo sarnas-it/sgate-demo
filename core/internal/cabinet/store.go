@@ -53,6 +53,12 @@ type User struct {
 	Role         string    `json:"role"`
 	Projects     []string  `json:"projects,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
+
+	// TOTP: секрет нужен для проверки кодов и лежит в state.json (файл 0640);
+	// recovery-коды хранятся хешами.
+	TOTPSecret     string   `json:"totp_secret,omitempty"`
+	TOTPEnabled    bool     `json:"totp_enabled,omitempty"`
+	RecoveryHashes []string `json:"recovery_hashes,omitempty"`
 }
 
 // Session — серверная сессия; в state.json лежит хеш токена.
@@ -932,4 +938,136 @@ func (s *FileStore) ResetValid(token string) bool {
 		return false
 	}
 	return true
+}
+
+// UserByID возвращает пользователя без хеша пароля.
+func (s *FileStore) UserByID(id string) (User, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, u := range s.st.Users {
+		if u.ID == id {
+			u.PasswordHash = ""
+			return u, true
+		}
+	}
+	return User{}, false
+}
+
+// StartTOTP сохраняет новый секрет, не включая второй фактор: включение
+// подтверждается кодом, чтобы не запереть себя с неверно введённым ключом.
+func (s *FileStore) StartTOTP(userID, secret string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.st.Users {
+		if s.st.Users[i].ID != userID {
+			continue
+		}
+		if s.st.Users[i].TOTPEnabled {
+			return fmt.Errorf("%w: 2FA уже включена", ErrInvalid)
+		}
+		s.st.Users[i].TOTPSecret = secret
+		s.st.Users[i].RecoveryHashes = nil
+		return s.persistLocked()
+	}
+	return ErrNotFound
+}
+
+// EnableTOTP проверяет первый код и выдаёт recovery-коды (показываются один
+// раз, в state.json — только хеши).
+func (s *FileStore) EnableTOTP(userID, code string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.st.Users {
+		u := &s.st.Users[i]
+		if u.ID != userID {
+			continue
+		}
+		if u.TOTPSecret == "" {
+			return nil, fmt.Errorf("%w: 2FA не начата", ErrInvalid)
+		}
+		if u.TOTPEnabled {
+			return nil, fmt.Errorf("%w: 2FA уже включена", ErrInvalid)
+		}
+		if !VerifyTOTP(u.TOTPSecret, code, time.Now()) {
+			return nil, ErrUnauthorized
+		}
+		codes := make([]string, 0, 8)
+		u.RecoveryHashes = make([]string, 0, 8)
+		for i := 0; i < 8; i++ {
+			raw := randomHex(5) // 10 hex-символов
+			codes = append(codes, raw)
+			u.RecoveryHashes = append(u.RecoveryHashes, sha256Hex(raw))
+		}
+		u.TOTPEnabled = true
+		if err := s.persistLocked(); err != nil {
+			return nil, err
+		}
+		return codes, nil
+	}
+	return nil, ErrNotFound
+}
+
+// CheckTOTP проверяет код TOTP или одноразовый recovery-код.
+func (s *FileStore) CheckTOTP(userID, code string) (bool, error) {
+	code = strings.TrimSpace(code)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.st.Users {
+		u := &s.st.Users[i]
+		if u.ID != userID {
+			continue
+		}
+		if !u.TOTPEnabled {
+			return false, fmt.Errorf("%w: 2FA не включена", ErrInvalid)
+		}
+		if VerifyTOTP(u.TOTPSecret, code, time.Now()) {
+			return true, nil
+		}
+		hash := sha256Hex(strings.ToLower(code))
+		for j, h := range u.RecoveryHashes {
+			if h == hash {
+				u.RecoveryHashes = append(u.RecoveryHashes[:j], u.RecoveryHashes[j+1:]...)
+				return true, s.persistLocked()
+			}
+		}
+		return false, nil
+	}
+	return false, ErrNotFound
+}
+
+// DisableTOTP выключает второй фактор после проверки пароля и кода.
+func (s *FileStore) DisableTOTP(userID, password, code string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.st.Users {
+		u := &s.st.Users[i]
+		if u.ID != userID {
+			continue
+		}
+		if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) != nil {
+			return ErrUnauthorized
+		}
+		ok := false
+		if u.TOTPEnabled && VerifyTOTP(u.TOTPSecret, code, time.Now()) {
+			ok = true
+		}
+		if !ok {
+			hash := sha256Hex(strings.ToLower(strings.TrimSpace(code)))
+			for j, h := range u.RecoveryHashes {
+				if h == hash {
+					u.RecoveryHashes = append(u.RecoveryHashes[:j], u.RecoveryHashes[j+1:]...)
+					ok = true
+					break
+				}
+			}
+		}
+		if !ok {
+			return ErrUnauthorized
+		}
+		u.TOTPEnabled = false
+		u.TOTPSecret = ""
+		u.RecoveryHashes = nil
+		return s.persistLocked()
+	}
+	return ErrNotFound
 }

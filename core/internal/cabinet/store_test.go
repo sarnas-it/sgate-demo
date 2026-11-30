@@ -389,3 +389,57 @@ func TestPasswordResetToken(t *testing.T) {
 		t.Error("повторное использование токена должно отвергаться")
 	}
 }
+
+// 2FA: включение по коду, recovery-код одноразовый, выключение по паролю.
+func TestTOTPStore(t *testing.T) {
+	store, err := NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := store.BootstrapAdmin("admin@example.com", "admin-pass-12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := GenerateTOTPSecret()
+	if err := store.StartTOTP(u.ID, secret); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.EnableTOTP(u.ID, "000000"); err == nil {
+		t.Fatal("неверный код не должен включать 2FA")
+	}
+	code, _ := totpCode(secret, time.Now())
+	codes, err := store.EnableTOTP(u.ID, code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(codes) != 8 {
+		t.Fatalf("recovery-кодов %d, ожидалось 8", len(codes))
+	}
+	got, _ := store.UserByID(u.ID)
+	if !got.TOTPEnabled || got.TOTPSecret == "" {
+		t.Fatal("2FA не включилась")
+	}
+	ok, err := store.CheckTOTP(u.ID, code)
+	if err != nil || !ok {
+		t.Fatalf("код не принят: %v", err)
+	}
+	if ok, _ := store.CheckTOTP(u.ID, "000000"); ok && code != "000000" {
+		t.Error("мусорный код принят")
+	}
+	if ok, err := store.CheckTOTP(u.ID, codes[0]); err != nil || !ok {
+		t.Fatalf("recovery-код не принят: %v", err)
+	}
+	if ok, _ := store.CheckTOTP(u.ID, codes[0]); ok {
+		t.Error("recovery-код принят повторно")
+	}
+	if err := store.DisableTOTP(u.ID, "wrong-pass", code); err == nil {
+		t.Error("неверный пароль выключил 2FA")
+	}
+	if err := store.DisableTOTP(u.ID, "admin-pass-12", code); err != nil {
+		t.Fatalf("выключение 2FA: %v", err)
+	}
+	got, _ = store.UserByID(u.ID)
+	if got.TOTPEnabled || got.TOTPSecret != "" {
+		t.Error("2FA не выключилась")
+	}
+}
