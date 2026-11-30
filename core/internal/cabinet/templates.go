@@ -353,7 +353,7 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 <main>
 <div class="card">
 <h1>{{.Project.Name}}</h1>
-<div class="legend">Репозиторий <code>{{.Project.Repo}}</code> · создан {{date .Project.CreatedAt}}</div>
+<div class="legend">Репозиторий <code>{{.Project.Repo}}</code> · создан {{date .Project.CreatedAt}} · <a href="{{url "/projects/"}}{{.Project.ID}}/report.pdf">скачать отчёт по проекту (PDF)</a></div>
 </div>
 
 <div class="card">
