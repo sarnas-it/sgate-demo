@@ -401,6 +401,20 @@ func TestProjectPageWithSCAAndDAST(t *testing.T) {
 			t.Errorf("страница проекта не содержит %q", want)
 		}
 	}
+	// Отчёт по проекту: один PDF со всеми разделами.
+	resp2, err := c.Get(env.ts.URL + "/projects/" + env.pa.ID + "/report.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pdfBody, _ := io.ReadAll(resp2.Body)
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK || !bytes.HasPrefix(pdfBody, []byte("%PDF")) || len(pdfBody) < 1000 {
+		t.Fatalf("PDF проекта: код %d, %d байт", resp2.StatusCode, len(pdfBody))
+	}
+	if ct := resp2.Header.Get("Content-Type"); ct != "application/pdf" {
+		t.Errorf("PDF проекта: Content-Type %q", ct)
+	}
+
 	// Чек-лист WSTG отдаётся файлом и содержит статусы.
 	code, checklist := fetch(t, c, env.ts.URL+"/projects/"+env.pa.ID+"/checklist.md")
 	if code != http.StatusOK {
@@ -411,11 +425,14 @@ func TestProjectPageWithSCAAndDAST(t *testing.T) {
 			t.Errorf("чек-лист не содержит %q", want)
 		}
 	}
-	// Чужой проект чек-лист не отдаёт.
+	// Чужой проект не получает ни PDF, ни чек-лист.
 	if _, err := env.store.CreateUser("third@example.com", "third-pass-12", "viewer", []string{env.pb.ID}); err != nil {
 		t.Fatal(err)
 	}
 	tc := login(t, env.ts, "third@example.com", "third-pass-12")
+	if code, _ := fetch(t, tc, env.ts.URL+"/projects/"+env.pa.ID+"/report.pdf"); code != http.StatusNotFound {
+		t.Errorf("чужой PDF проекта: код %d, ожидался 404", code)
+	}
 	if code, _ := fetch(t, tc, env.ts.URL+"/projects/"+env.pa.ID+"/checklist.md"); code != http.StatusNotFound {
 		t.Errorf("чужой чек-лист: код %d, ожидался 404", code)
 	}
@@ -778,4 +795,16 @@ func min(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// Отчёт собирается и при пустом проекте: нет запусков, SCA и DAST.
+func TestProjectPDFMinimal(t *testing.T) {
+	var buf bytes.Buffer
+	err := ProjectPDF(&buf, projectReportInput{Project: Project{ID: "abcdef01", Name: "Пустой", Repo: "acme/empty"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(buf.Bytes(), []byte("%PDF")) || buf.Len() < 1000 {
+		t.Fatalf("пустой отчёт: %d байт", buf.Len())
+	}
 }

@@ -161,6 +161,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /projects", s.handleProjects)
 	mux.HandleFunc("GET /projects/{id}", s.handleProjectPage)
 	mux.HandleFunc("GET /projects/{id}/checklist.md", s.handleProjectChecklist)
+	mux.HandleFunc("GET /projects/{id}/report.pdf", s.handleProjectReportPDF)
 	mux.HandleFunc("POST /projects", s.post(s.handleCreateProject))
 	mux.HandleFunc("POST /projects/{id}/rotate", s.post(s.handleRotate))
 
@@ -887,6 +888,45 @@ func (s *Server) handleProjectPage(w http.ResponseWriter, r *http.Request) {
 		"WGTCoverage": dast.Checklist(dastRep.Findings, dastRep.Scanners),
 		"Latest":      latest, "LatestFindings": latestFindings, "LatestMore": latestMore,
 	})
+}
+
+// handleProjectReportPDF собирает один отчёт по проекту: SAST, SCA, DAST
+// и покрытие WSTG. Клиенту нужен файл, а не три страницы.
+func (s *Server) handleProjectReportPDF(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	var project *Project
+	for _, p := range s.store.ProjectsFor(u) {
+		if p.ID == r.PathValue("id") {
+			c := p
+			project = &c
+			break
+		}
+	}
+	if project == nil {
+		http.NotFound(w, r)
+		return
+	}
+	in := projectReportInput{Project: *project}
+	if list, _ := s.store.ListRuns([]string{project.ID}, 1); len(list) > 0 {
+		if full, err := s.store.GetRun(project.ID, list[0].Meta.ID); err == nil {
+			in.Run = &full
+		}
+	}
+	if sca, ok := s.store.SCA(project.ID); ok {
+		in.SCA = &sca
+	}
+	if da, ok := s.store.DAST(project.ID); ok {
+		in.DAST = &da
+		in.Coverage = dast.Checklist(da.Findings, da.Scanners)
+	}
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+project.ID+`-report.pdf"`)
+	if err := ProjectPDF(w, in); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
 }
 
 // handleProjectChecklist отдаёт чек-лист WSTG по последнему DAST-отчёту:
