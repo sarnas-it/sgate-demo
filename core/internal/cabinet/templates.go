@@ -120,9 +120,9 @@ button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;pa
 {{range .Runs}}
 <tr>
 <td>{{if .ProjectID}}<a href="{{url "/projects/"}}{{.ProjectID}}">{{.Project}}</a>{{else if .Project}}{{.Project}}{{else}}<span class="muted">—</span>{{end}}</td>
-<td><a href="{{url "/runs/"}}{{.ID}}">{{.Repo}}</a>{{if .Failed}}<div class="failed">сбой: {{range .Failed}}{{.}} {{end}}</div>{{end}}</td>
+<td><code>{{.Repo}}</code>{{if .Failed}}<div class="failed">сбой: {{range .Failed}}{{.}} {{end}}</div>{{end}}</td>
 <td class="muted">{{date .Started}}<br><code>{{.ID}}</code></td>
-<td><a href="{{url "/runs/"}}{{.ID}}">{{.Total}}</a></td>
+<td>{{.Total}}</td>
 <td>{{.Critical}}</td><td>{{.High}}</td><td>{{.Medium}}</td><td>{{.Low}}</td>
 </tr>
 {{end}}

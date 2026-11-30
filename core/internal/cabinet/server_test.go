@@ -676,3 +676,17 @@ func TestIndexPerProjectEnv(t *testing.T) {
 		t.Error("нет подписи про историю из настройки")
 	}
 }
+
+// В строке запуска одна ссылка — на страницу проекта. Прямых ссылок на
+// запуск с главной нет: маршрут «проект → запуски» и есть навигация.
+func TestIndexOneLinkPerRunRow(t *testing.T) {
+	env := setupEnv(t)
+	admin := login(t, env.ts, "admin@example.com", "admin-pass-12")
+	_, page := fetch(t, admin, env.ts.URL+"/")
+	if strings.Contains(page, "/runs/") {
+		t.Error("на главной осталась прямая ссылка на запуск")
+	}
+	if !strings.Contains(page, "/projects/"+env.pa.ID) {
+		t.Error("нет ссылки на страницу проекта")
+	}
+}
