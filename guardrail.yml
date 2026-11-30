@@ -29,7 +29,7 @@ ignore:
       reason: "секрет из вектора RFC 6238 в тесте TOTP, не телефон"
     - rule: email
       path: "core/internal/cabinet/templates.go"
-      reason: "служебный адрес privacy@sarnas.ru в тексте согласия, не ПДн"
+      reason: "служебный адрес для обращений по ПДн в тексте согласия, не ПДн"
     - rule: email
       path: "core/internal/cabinet/*_test.go"
       reason: "тестовые адреса в unit-тестах кабинета, не ПДн"
