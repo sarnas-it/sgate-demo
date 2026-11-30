@@ -730,6 +730,7 @@ recovery-кодов, тексты обращений.</p>
 
 <p>Полные документы: <a href="/legal/offer">оферта</a>,
 <a href="/legal/privacy">политика обработки данных</a>,
+<a href="/legal/consent">полный текст согласия</a>,
 <a href="/legal/sla">SLA</a>.</p>
 
 <form method="post" action="{{url "/consent"}}" class="stack" style="margin-top:16px">
