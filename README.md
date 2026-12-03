@@ -43,8 +43,8 @@ scripts/demo.sh
 
 - В `main` стоит `next 16.3.8` — версия с CRITICAL RCE
   (`GHSA-2464-fhr4-w9xw`, `GHSA-673q-mjm6-r5xr`). Это baseline: Deps находит
-  уязвимости и создаёт issue «Зависимости: ежедневный отчёт», как в живом
-  примере [issue #152](https://github.com/sarnas-it/web-sarnas/issues/152).
+  уязвимости. Как выглядит ежедневный отчёт — в живом примере
+  [issue #152](https://github.com/sarnas-it/web-sarnas/issues/152).
 - В ветках `demo/*` лежат вымышленные секрет и персональные данные — только
   для показа гейта. В продакшене так делать нельзя.
 - В `demo/sast-go` и `demo/sast-php` — типовые небезопасные конструкции для
@@ -99,9 +99,9 @@ smoke-проверку. Подробности — [docs/08-onprem-install.md](d
 ```
 app/                     демо-приложение Next.js (намеренно уязвимая версия)
 lib/                     код демо-веток: секрет, ПДн, уязвимая зависимость
-.github/workflows/       security-gate: Guardrail + Deps на GitHub-hosted раннере
+.github/workflows/       security-gate: Guardrail + Deps + SAST на GitHub-hosted раннере
 fixtures/osv-dataset/    офлайн-пакет OSV для демо (подписан)
-scripts/demo.sh          самопроверяющееся демо (5 сценариев)
+scripts/demo.sh          самопроверяющееся демо (7 сценариев)
 scripts/build-tools.sh   сборка Deps и Guardrail
 scripts/policy.py        политика block/warn по JSON-отчёту Deps
 sast-rules/              локальные правила Semgrep для Go и PHP
