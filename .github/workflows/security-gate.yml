@@ -57,13 +57,11 @@ jobs:
             --dir "$RUNNER_TEMP"
           chmod +x "$RUNNER_TEMP/deps-linux-amd64"
 
-      - name: Scan dependencies against offline dataset
+      - name: Scan dependencies (PR diff)
+        if: github.event_name == 'pull_request'
         run: |
           set -euo pipefail
-          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-            BASE="HEAD~1"
-          fi
+          BASE="${{ github.event.pull_request.base.sha }}"
           PUB="$(cat fixtures/osv-dataset/pubkey.hex)"
           "$RUNNER_TEMP/deps-linux-amd64" scan \
             --repo . \
@@ -91,6 +89,36 @@ jobs:
               print(f"[BLOCK] {name} {version} — {severity} — {advisory}")
           print(f"итог: {len(blocking)} блокирующих находок", file=sys.stderr)
           raise SystemExit(1 if blocking else 0)
+          PY
+
+      # Baseline на main намеренно содержит уязвимый next. Полный скан нужен
+      # для кабинета: иначе после push без изменений зависимостей отчёт
+      # перезаписывается пустым диффом и страница зависимостей показывает 0.
+      - name: Scan dependencies (full baseline for cabinet)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          PUB="$(cat fixtures/osv-dataset/pubkey.hex)"
+          "$RUNNER_TEMP/deps-linux-amd64" scan \
+            --repo . \
+            --dataset fixtures/osv-dataset \
+            --pubkey-hex "$PUB" \
+            --max-age 87600h \
+            --min-severity HIGH \
+            --json "$RUNNER_TEMP/sca.json" \
+            --markdown
+          python3 - "$RUNNER_TEMP/sca.json" <<'PY'
+          import json, sys
+          report = json.load(open(sys.argv[1]))
+          blocking = [
+              (p.get("name"), p.get("version"), a.get("severity"), a.get("id"))
+              for p in (report.get("vulnerable") or [])
+              for a in (p.get("advisories") or [])
+              if a.get("severity") in {"CRITICAL", "HIGH"}
+          ]
+          for name, version, severity, advisory in blocking:
+              print(f"[BASELINE] {name} {version} — {severity} — {advisory}")
+          print(f"baseline: {len(blocking)} блокирующих находок (main не валим)", file=sys.stderr)
           PY
 
       # Отчёт зависимостей уходит в кабинет даже при блокировке: гейт и
