@@ -134,3 +134,5 @@ docs/                    one-pager, план пилота, runbook, 152-ФЗ, с
 - [`docs/04-on-prem-152fz.md`](docs/04-on-prem-152fz.md) — контур данных и 152-ФЗ.
 - [`docs/05-demo-script.md`](docs/05-demo-script.md) — сценарий показа.
 - [`docs/06-open-questions.md`](docs/06-open-questions.md) — что уточнить.
+- [`docs/11-demo-presentation.md`](docs/11-demo-presentation.md) — что говорить
+  на показе: речевой сценарий, возражения, следующий шаг.
