@@ -68,5 +68,7 @@ done
 ## Ограничение
 
 Демо-репозиторий — это сам `sgate-demo` (в нём лежит исходник SGATE). Для
-репозитория заказчика нужен отдельный workflow из `docs/github-pilot-kit/`
-(SGATE подтягивается из закреплённой ревизии, а не из кода заказчика).
+репозитория заказчика нужен отдельный workflow из `integrations/` (пример —
+[`integrations/github/sgate.yml`](../integrations/github/sgate.yml), описание —
+[`docs/integrations.md`](integrations.md); SGATE подтягивается из закреплённой
+ревизии, а не из кода заказчика).
