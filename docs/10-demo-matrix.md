@@ -5,17 +5,40 @@
 красными**: красная проверка означает, что гейт остановил пайплайн. Шестой —
 контрольный, он зелёный.
 
+Проверено **03.12.2026**: все шесть PR открыты, конфликтов с `main` нет,
+статусы соответствуют таблице. Перед показом проверки перезапускаются, чтобы
+они были свежими относительно текущего `main` (см. ниже).
+
 | PR | Сценарий | Ожидаемая проверка | Статус |
 |---|---|---|---|
 | [#1](https://github.com/sarnas-it/sgate-demo/pull/1) | `next` обновлён до исправленной версии | все проверки pass | **зелёный** (контроль) |
 | [#2](https://github.com/sarnas-it/sgate-demo/pull/2) | партнёрский API-ключ в конфиге | `guardrail (secrets/PII)` fail | **красный** — секрет остановлен |
 | [#3](https://github.com/sarnas-it/sgate-demo/pull/3) | зависимость с CRITICAL-уязвимостью | `deps (SCA, offline)` fail | **красный** — зависимость остановлена |
 | [#4](https://github.com/sarnas-it/sgate-demo/pull/4) | персональные данные в коде | `guardrail (secrets/PII)` fail | **красный** — ПДн остановлены |
-| [#5](https://github.com/sarnas-it/sgate-demo/pull/5) | Go: инъекция команды | `sgate (SAST)` fail | **красный** — SAST остановил |
-| [#6](https://github.com/sarnas-it/sgate-demo/pull/6) | PHP: `eval` и LFI | `sgate (SAST)` fail | **красный** — SAST остановил |
+| [#5](https://github.com/sarnas-it/sgate-demo/pull/5) | PHP: `eval` и LFI | `sgate (SAST)` fail | **красный** — SAST остановил |
+| [#6](https://github.com/sarnas-it/sgate-demo/pull/6) | Go: инъекция команды | `sgate (SAST)` fail | **красный** — SAST остановил |
+
+На #5 и #6 дополнительно горит красный check `SGATE` — это отдельная
+интеграция кабинета, она тоже останавливает пайплайн. Для показа достаточно
+check run `sgate (SAST any language)`.
 
 **Важно:** PR #2–#6 не мержатся и не должны: это фикстуры с вымышленными
 секретами и уязвимым кодом. После демонстрации их можно закрыть.
+
+## Как перезапустить проверки
+
+Проверки запускаются на `pull_request`. Чтобы пересчитать их относительно
+текущего `main`, достаточно закрыть и снова открыть PR:
+
+```bash
+for n in 1 2 3 4 5 6; do
+  gh pr close "$n" --repo sarnas-it/sgate-demo
+  gh pr reopen "$n" --repo sarnas-it/sgate-demo
+done
+```
+
+Альтернатива — пустой коммит в демо-ветку, но он меняет историю PR. Reopen
+чище.
 
 ## Сценарий на 10 минут
 
@@ -23,23 +46,29 @@
    исправление, все проверки зелёные — гейт не мешает».
 2. Открыть [#2](https://github.com/sarnas-it/sgate-demo/pull/2): «в диффе
    ключ — Guardrail остановил, значение замаскировано».
-3. Открыть [#3](https://github.com/sarnas-it/sgate-demo/pull/3): «CRITICAL в
+3. Открыть [#4](https://github.com/sarnas-it/sgate-demo/pull/4): «ПДн в коде —
+   Guardrail остановил».
+4. Открыть [#3](https://github.com/sarnas-it/sgate-demo/pull/3): «CRITICAL в
    зависимости — Deps остановил, офлайн-база».
-4. Открыть [#5](https://github.com/sarnas-it/sgate-demo/pull/5) и
-   [#6](https://github.com/sarnas-it/sgate-demo/pull/6): «SAST остановил
-   инъекции в Go и PHP».
-5. Показать PDF-отчёт по запуску (обложка, сводка, 8.4, находки) и
-   `scripts/demo.sh` для полностью офлайн-прогона.
+5. Открыть [#5](https://github.com/sarnas-it/sgate-demo/pull/5) (PHP) и
+   [#6](https://github.com/sarnas-it/sgate-demo/pull/6) (Go): «SAST остановил
+   инъекции».
+6. Открыть кабинет `https://sarnas.ru/sgate/` → проект `sgate-demo`: история
+   запусков, находки, зависимости и PDF-отчёт.
+7. Показать `scripts/demo.sh` для полностью офлайн-прогона: 7 из 7 сценариев.
 
 ## Что это доказывает
 
 - гейт **останавливает** пайплайн, а не пишет отчёт «для галочки»;
 - работает без сети: офлайн-пакет OSV, локальные правила Semgrep;
 - не ломает нормальную работу: контрольный PR зелёный;
-- SAST покрывает Go и PHP, SCA — npm, секреты/ПДн — дифф PR.
+- SAST покрывает Go и PHP, SCA — npm, секреты/ПДн — дифф PR;
+- результат запуска сохраняется в кабинете и выгружается одним PDF.
 
 ## Ограничение
 
 Демо-репозиторий — это сам `sgate-demo` (в нём лежит исходник SGATE). Для
-репозитория заказчика нужен отдельный workflow из `docs/github-pilot-kit/`
-(SGATE подтягивается из закреплённой ревизии, а не из кода заказчика).
+репозитория заказчика нужен отдельный workflow из `integrations/` (пример —
+[`integrations/github/sgate.yml`](../integrations/github/sgate.yml), описание —
+[`docs/integrations.md`](integrations.md); SGATE подтягивается из закреплённой
+ревизии, а не из кода заказчика).
